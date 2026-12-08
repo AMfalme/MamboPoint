@@ -534,10 +534,8 @@ class _PageHeader extends StatelessWidget {
           ],
         );
 
-        final Widget addButton = onAddProduct == null
-            ? const SizedBox.shrink()
-            : FilledButton.icon(
-                onPressed: onAddProduct,
+        final Widget addButton = FilledButton.icon(
+                onPressed: onAddProduct ?? () {},
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Add Product'),
                 style: FilledButton.styleFrom(
