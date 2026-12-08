@@ -45,6 +45,11 @@ class Product {
     this.stockQuantity = 0,
     this.lowStockThreshold = 0,
     this.imageUrl,
+    this.imagePublicId,
+    this.imageFormat,
+    this.imageWidth,
+    this.imageHeight,
+    this.imageResourceType,
     this.isActive = true,
     this.createdAt,
     this.updatedAt,
@@ -89,8 +94,25 @@ class Product {
   /// At or below this quantity the product reports [StockStatus.lowStock].
   final int lowStockThreshold;
 
-  /// Download URL of the image in Firebase Storage, if any.
+  /// Secure delivery URL of the image (Cloudinary), if any.
   final String? imageUrl;
+
+  /// Cloudinary public id of the image, e.g.
+  /// `mambopoint/products/biz-1/abcd1234`. Used to build transformed delivery
+  /// URLs and to delete the asset via the trusted backend.
+  final String? imagePublicId;
+
+  /// Image format returned by Cloudinary (jpg, png, webp, svg ...).
+  final String? imageFormat;
+
+  /// Image width in pixels.
+  final int? imageWidth;
+
+  /// Image height in pixels.
+  final int? imageHeight;
+
+  /// Resource type returned by Cloudinary (`image`).
+  final String? imageResourceType;
 
   /// Inactive products stay in Firestore but leave the POS selection
   /// (spec section 9).
@@ -138,6 +160,10 @@ class Product {
 
   bool get hasImage => (imageUrl ?? '').trim().isNotEmpty;
 
+  /// Whether the product has a Cloudinary-managed image with a public id.
+  bool get hasCloudinaryImage =>
+      (imagePublicId ?? '').trim().isNotEmpty;
+
   bool get hasBarcode => (barcode ?? '').trim().isNotEmpty;
 
   /// Name of the category to display, falling back to a neutral label.
@@ -171,6 +197,11 @@ class Product {
     stockQuantity: intFrom(map['stockQuantity']),
     lowStockThreshold: intFrom(map['lowStockThreshold']),
     imageUrl: trimmedOrNull(map['imageUrl']),
+    imagePublicId: trimmedOrNull(map['imagePublicId']),
+    imageFormat: trimmedOrNull(map['imageFormat']),
+    imageWidth: map['imageWidth'] is int ? map['imageWidth'] as int : null,
+    imageHeight: map['imageHeight'] is int ? map['imageHeight'] as int : null,
+    imageResourceType: trimmedOrNull(map['imageResourceType']),
     isActive: boolFrom(map['isActive'], fallback: true),
     createdAt: dateTimeFromFirestore(map['createdAt']),
     updatedAt: dateTimeFromFirestore(map['updatedAt']),
@@ -210,6 +241,11 @@ class Product {
     'stockQuantity': stockQuantity,
     'lowStockThreshold': lowStockThreshold,
     'imageUrl': imageUrl,
+    'imagePublicId': imagePublicId,
+    'imageFormat': imageFormat,
+    'imageWidth': imageWidth,
+    'imageHeight': imageHeight,
+    'imageResourceType': imageResourceType,
     'isActive': isActive,
     'createdAt': timestampFromFirestore(createdAt),
     'updatedAt': timestampFromFirestore(updatedAt),
@@ -265,6 +301,11 @@ class Product {
     int? stockQuantity,
     int? lowStockThreshold,
     String? imageUrl,
+    String? imagePublicId,
+    String? imageFormat,
+    int? imageWidth,
+    int? imageHeight,
+    String? imageResourceType,
     bool? isActive,
     DateTime? updatedAt,
     String? updatedBy,
@@ -283,6 +324,11 @@ class Product {
     stockQuantity: stockQuantity ?? this.stockQuantity,
     lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
     imageUrl: imageUrl ?? this.imageUrl,
+    imagePublicId: imagePublicId ?? this.imagePublicId,
+    imageFormat: imageFormat ?? this.imageFormat,
+    imageWidth: imageWidth ?? this.imageWidth,
+    imageHeight: imageHeight ?? this.imageHeight,
+    imageResourceType: imageResourceType ?? this.imageResourceType,
     isActive: isActive ?? this.isActive,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -307,6 +353,11 @@ class Product {
     stockQuantity: stockQuantity,
     lowStockThreshold: lowStockThreshold,
     imageUrl: imageUrl,
+    imagePublicId: imagePublicId,
+    imageFormat: imageFormat,
+    imageWidth: imageWidth,
+    imageHeight: imageHeight,
+    imageResourceType: imageResourceType,
     isActive: isActive,
     createdAt: createdAt,
     updatedAt: updatedAt,
@@ -332,6 +383,11 @@ class Product {
           other.stockQuantity == stockQuantity &&
           other.lowStockThreshold == lowStockThreshold &&
           other.imageUrl == imageUrl &&
+          other.imagePublicId == imagePublicId &&
+          other.imageFormat == imageFormat &&
+          other.imageWidth == imageWidth &&
+          other.imageHeight == imageHeight &&
+          other.imageResourceType == imageResourceType &&
           other.isActive == isActive &&
           other.createdAt == createdAt &&
           other.updatedAt == updatedAt &&
@@ -339,7 +395,7 @@ class Product {
           other.updatedBy == updatedBy;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
     id,
     name,
     sku,
@@ -353,12 +409,17 @@ class Product {
     stockQuantity,
     lowStockThreshold,
     imageUrl,
+    imagePublicId,
+    imageFormat,
+    imageWidth,
+    imageHeight,
+    imageResourceType,
     isActive,
     createdAt,
     updatedAt,
     createdBy,
     updatedBy,
-  );
+  ]);
 
   @override
   String toString() =>

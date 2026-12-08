@@ -57,7 +57,6 @@ class DefaultFirebaseOptions {
     projectId: 'mambo-point',
     storageBucket: 'mambo-point.firebasestorage.app',
   );
-
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyCoraRQhWiADOOHYhvFR0symF3NfOe11ro',
     appId: '1:624779079622:ios:7800a93c8888d82e4e8cc7',
@@ -66,7 +65,6 @@ class DefaultFirebaseOptions {
     storageBucket: 'mambo-point.firebasestorage.app',
     iosBundleId: 'com.example.mambopoint',
   );
-
   static const FirebaseOptions macos = FirebaseOptions(
     apiKey: 'AIzaSyCoraRQhWiADOOHYhvFR0symF3NfOe11ro',
     appId: '1:624779079622:ios:7800a93c8888d82e4e8cc7',

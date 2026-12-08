@@ -5,6 +5,7 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'core/preview/preview_data.dart';
 import 'core/preview/preview_products_page.dart';
+import 'features/products/presentation/products_page.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/providers/session_providers.dart';
 import 'features/products/providers/category_providers.dart';
@@ -12,6 +13,7 @@ import 'features/products/providers/product_list_provider.dart';
 import 'firebase_options.dart';
 import 'models/category.dart';
 import 'models/user_role.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +22,8 @@ Future<void> main() async {
   // build bundles every locale, so one call covers the whole app.
   await initializeDateFormatting('en', null);
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  await testFirestore();
   runApp(
     ProviderScope(
       overrides: [
@@ -38,6 +42,25 @@ Future<void> main() async {
   );
 }
 
+
+
+
+
+
+Future<void> testFirestore() async {
+  try {
+    final firestore = FirebaseFirestore.instance;
+
+    await firestore.collection('connection_tests').add({
+      'message': 'MamboPoint Firebase connection successful',
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+
+    print('SUCCESS: Firestore write completed!');
+  } catch (e) {
+    print('FIRESTORE ERROR: $e');
+  }
+}
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
@@ -49,7 +72,7 @@ class MyApp extends StatelessWidget {
       // Temporary review entry point: only the built Product Management
       // module is shown. Auth-gated routing lands with the next phase; the
       // overrides above stand in for the signed-in session.
-      home: const PreviewProductsPage(),
+      home: const ProductsPage(),
     );
   }
 }

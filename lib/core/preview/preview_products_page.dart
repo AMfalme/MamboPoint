@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../widgets/app_snack.dart';
 import '../../core/navigation/app_destination.dart';
 import '../../models/product.dart';
+import '../../features/products/presentation/add_product_page.dart';
+import '../../features/products/presentation/edit_product_page.dart';
+import '../../features/products/presentation/product_details_page.dart';
 import '../../features/products/presentation/products_page.dart';
 
 /// Review entry point around [ProductsPage].
@@ -17,30 +20,18 @@ class PreviewProductsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ProductsPage(
-      onAddProduct: () => AppSnack.info(
-        context,
-        'Preview: the product form lands in the next phase.',
-      ),
-      onViewProduct: (Product product) => AppSnack.info(
-        context,
-        'Preview: details for "${product.name}" land in the next phase.',
-      ),
-      onEditProduct: (Product product) => AppSnack.info(
-        context,
-        'Preview: editing "${product.name}" lands in the next phase.',
-      ),
-      onToggleActive: (Product product) => AppSnack.info(
-        context,
-        'Preview: status changes are disabled in the review build.',
-      ),
-      onCheckout: () => AppSnack.info(
-        context,
-        'Preview: taking a payment lands with the Sales module.',
-      ),
-      onSelectDestination: (AppDestination destination) => AppSnack.info(
-        context,
-        'Preview: ${destination.label} lands in a later phase.',
-      ),
+      onAddProduct: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AddProductPage()),
+        ),
+      onViewProduct: (Product product) => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => ProductDetailsPage(product: product)),
+        ),
+      onEditProduct: (Product product) => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => EditProductPage(product: product, onProductUpdated: () {})),
+        ),
+      onToggleActive: (Product product) => AppSnack.info(context, 'Status changes disabled in review build'),
+      onCheckout: () => AppSnack.info(context, 'Payment lands with Sales'),
+      onSelectDestination: (AppDestination destination) => AppSnack.info(context, '${destination.label} lands later'),
     );
   }
 }

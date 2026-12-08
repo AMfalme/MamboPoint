@@ -350,6 +350,13 @@ service cloud.firestore {
           && isOptionalCode(request.resource.data.categoryName, 120)
           && isTextOrNull(request.resource.data.description, 1000)
           && isTextOrNull(request.resource.data.imageUrl, 2048)
+          && isTextOrNull(request.resource.data.imagePublicId, 256)
+          && isTextOrNull(request.resource.data.imageFormat, 16)
+          && (request.resource.data.imageWidth == null ||
+              request.resource.data.imageWidth is int)
+          && (request.resource.data.imageHeight == null ||
+              request.resource.data.imageHeight is int)
+          && isTextOrNull(request.resource.data.imageResourceType, 16)
           && isStr(request.resource.data.unit)
           && request.resource.data.unit.size() >= 1
           && request.resource.data.unit.size() <= 32

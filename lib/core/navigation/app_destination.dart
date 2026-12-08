@@ -12,6 +12,7 @@ enum AppDestination {
   // indistinguishable.
   dashboard(label: 'Dashboard', icon: Icons.dashboard_outlined),
   products(label: 'Products', icon: Icons.widgets_outlined),
+  inventory(label: 'Inventory', icon: Icons.inventory_outlined),
   customers(label: 'Customers', icon: Icons.people_outline_rounded),
   sales(label: 'Sales', icon: Icons.show_chart_rounded),
   settings(label: 'Settings', icon: Icons.settings_outlined);

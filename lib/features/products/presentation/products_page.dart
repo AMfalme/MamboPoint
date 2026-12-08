@@ -12,6 +12,9 @@ import '../../../core/widgets/mambo_logo.dart';
 import '../../../core/widgets/skeletons.dart';
 import '../../../features/cart/presentation/widgets/transaction_panel.dart';
 import '../../../features/cart/providers/cart_provider.dart';
+import '../../../features/products/presentation/add_product_page.dart';
+import '../../../features/products/presentation/edit_product_page.dart';
+import '../../../features/products/presentation/product_details_page.dart';
 import '../../../models/product.dart';
 import '../domain/product_list_state.dart';
 import '../providers/product_list_provider.dart';
@@ -208,7 +211,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _PageHeader(onAddProduct: widget.onAddProduct),
+                  _PageHeader(onAddProduct: widget.onAddProduct, onViewProduct: widget.onViewProduct, onEditProduct: widget.onEditProduct),
                   const SizedBox(height: AppSpacing.md),
                   ProductFilters(searchController: _searchController),
                   const SizedBox(height: AppSpacing.md),
@@ -445,6 +448,44 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       AppSnack.error(context, error.userMessage);
     }
   }
+
+  /// Navigate to the Add Product page.
+  void _navigateToAddProduct() {
+    if (!context.mounted) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const AddProductPage(),
+      ),
+    );
+  }
+
+  /// Navigate to the Product Details page for the given product.
+  void _navigateToProductDetails(Product product) {
+    if (!context.mounted) return;
+    Navigator.of(context).push<Product?>(
+      MaterialPageRoute<Product?>(
+        builder: (_) => ProductDetailsPage(product: product),
+      ),
+    ).then((_) {
+      // Refresh the product list when returning from details page
+      if (!context.mounted) return;
+      ref.read(productListProvider.notifier).refresh();
+    });
+  }
+
+  /// Navigate to the Edit Product page for the given product.
+  /// The [onProductUpdated] callback refreshes the product list after editing.
+  void _navigateToEditProduct(Product product, VoidCallback onProductUpdated) {
+    if (!context.mounted) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => EditProductPage(
+          product: product,
+          onProductUpdated: onProductUpdated,
+        ),
+      ),
+    );
+  }
 }
 
 /// Compact POS page header.
@@ -453,9 +494,15 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 /// subtitle on the left with Add Product on the right. Stacks on narrow widths
 /// so Add stays reachable without consuming vertical space.
 class _PageHeader extends StatelessWidget {
-  const _PageHeader({required this.onAddProduct});
+  const _PageHeader({
+    required this.onAddProduct,
+    required this.onViewProduct,
+    required this.onEditProduct,
+  });
 
   final VoidCallback? onAddProduct;
+  final ValueChanged<Product>? onViewProduct;
+  final ValueChanged<Product>? onEditProduct;
 
   @override
   Widget build(BuildContext context) {
@@ -487,21 +534,8 @@ class _PageHeader extends StatelessWidget {
           ],
         );
 
-        final Widget? addButton = onAddProduct == null
-            ? null
-            : narrow
-            ? SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: onAddProduct,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add Product'),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              )
+        final Widget addButton = onAddProduct == null
+            ? const SizedBox.shrink()
             : FilledButton.icon(
                 onPressed: onAddProduct,
                 icon: const Icon(Icons.add, size: 18),
@@ -514,25 +548,6 @@ class _PageHeader extends StatelessWidget {
                   textStyle: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               );
-
-        if (narrow) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: MamboLogo(markSize: 30),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              title,
-              if (addButton != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.sm),
-                addButton,
-              ],
-            ],
-          );
-        }
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -547,7 +562,11 @@ class _PageHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: <Widget>[
                 Expanded(child: title),
-                ?addButton,
+                if (narrow) ...<Widget>[
+                  const SizedBox(height: AppSpacing.sm),
+                  addButton,
+                ],
+                if (!narrow) ...<Widget>[addButton],
               ],
             ),
           ],
