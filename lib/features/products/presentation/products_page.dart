@@ -2,7 +2,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/layout/app_shell.dart';
 import '../../../core/navigation/app_destination.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/error_mapper.dart';
@@ -27,8 +26,7 @@ import 'widgets/product_view_toggle.dart';
 
 /// Product Management list screen.
 ///
-/// Uses the shared AppShell for global branding, sidebar navigation
-/// and top navigation.
+/// Uses the global AppShell provided by the application.
 ///
 /// Product data and filtering are managed by [productListProvider].
 /// This page owns only presentation state and local navigation.
@@ -54,7 +52,9 @@ class ProductsPage extends ConsumerStatefulWidget {
   /// Raised by PAY NOW. Left null, the button renders disabled.
   final VoidCallback? onCheckout;
 
-  /// Sidebar destination selection.
+  /// Retained for constructor compatibility.
+  ///
+  /// Global destination navigation is now handled by MyApp.
   final ValueChanged<AppDestination>? onSelectDestination;
 
   /// Retained for constructor compatibility.
@@ -73,7 +73,8 @@ class ProductsPage extends ConsumerStatefulWidget {
 }
 
 class _ProductsPageState extends ConsumerState<ProductsPage> {
-  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _searchController =
+      TextEditingController();
 
   /// Current product presentation mode.
   ProductViewMode _viewMode = ProductViewMode.grid;
@@ -110,68 +111,64 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 
     final bool canManage = ref.watch(canManageProductsProvider);
 
-    return AppShell(
-      currentDestination: AppDestination.products,
-      onDestinationSelected: widget.onSelectDestination,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool hasItems = !ref.watch(cartIsEmptyProvider);
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool hasItems = !ref.watch(cartIsEmptyProvider);
 
-          final bool showTransaction =
-              widget.showTransaction && hasItems;
+        final bool showTransaction =
+            widget.showTransaction && hasItems;
 
-          final bool inline =
-              showTransaction &&
-              constraints.maxWidth >=
-                  AppBreakpoints.transactionInlineMinWidth;
+        final bool inline =
+            showTransaction &&
+            constraints.maxWidth >=
+                AppBreakpoints.transactionInlineMinWidth;
 
-          final Widget row = Row(
-            children: <Widget>[
-              Expanded(
-                child: _buildPage(
-                  context,
-                  listState,
-                  canManage,
+        final Widget row = Row(
+          children: <Widget>[
+            Expanded(
+              child: _buildPage(
+                context,
+                listState,
+                canManage,
+              ),
+            ),
+            if (inline) _buildTransactionPanel(),
+          ],
+        );
+
+        if (!showTransaction || inline) {
+          return row;
+        }
+
+        return Stack(
+          children: <Widget>[
+            row,
+            if (_transactionCollapsed)
+              Align(
+                alignment: Alignment.centerRight,
+                child: _buildTransactionPanel(),
+              )
+            else
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 16,
+                        offset: const Offset(-4, 0),
+                      ),
+                    ],
+                  ),
+                  child: _buildTransactionPanel(),
                 ),
               ),
-              if (inline) _buildTransactionPanel(),
-            ],
-          );
-
-          if (!showTransaction || inline) {
-            return row;
-          }
-
-          return Stack(
-            children: <Widget>[
-              row,
-              if (_transactionCollapsed)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: _buildTransactionPanel(),
-                )
-              else
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  right: 0,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.18),
-                          blurRadius: 16,
-                          offset: const Offset(-4, 0),
-                        ),
-                      ],
-                    ),
-                    child: _buildTransactionPanel(),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+          ],
+        );
+      },
     );
   }
 

@@ -1,4 +1,3 @@
-
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -11,7 +10,6 @@ import '../../../core/navigation/app_destination.dart';
 import '../../../core/providers/cloudinary_provider.dart';
 import '../../../core/services/cloudinary_service.dart';
 import '../../../core/widgets/app_snack.dart';
-import '../../../core/widgets/cloudinary_image.dart';
 import '../../../core/widgets/skeletons.dart';
 import '../../../models/product.dart';
 import '../../auth/providers/session_providers.dart';
@@ -82,6 +80,9 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
       final businessId = ref.read(requireBusinessIdProvider);
 
       if (businessId == null || businessId.isEmpty) {
+        if (mounted) {
+          setState(() => _isLoadingCategories = false);
+        }
         return;
       }
 
@@ -108,7 +109,11 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
       if (!mounted) return;
 
       setState(() => _isLoadingCategories = false);
-      AppSnack.error(context, 'Failed to load categories: $e');
+
+      AppSnack.error(
+        context,
+        'Failed to load categories: $e',
+      );
     }
   }
 
@@ -148,17 +153,25 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         _isUploading = false;
       });
 
-      AppSnack.success(context, 'Image uploaded successfully');
+      AppSnack.success(
+        context,
+        'Image uploaded successfully',
+      );
     } on CloudinaryException catch (e) {
       if (!mounted) return;
 
       setState(() => _isUploading = false);
+
       AppSnack.error(context, e.userMessage);
     } catch (e) {
       if (!mounted) return;
 
       setState(() => _isUploading = false);
-      AppSnack.error(context, 'Failed to upload image: $e');
+
+      AppSnack.error(
+        context,
+        'Failed to upload image: $e',
+      );
     }
   }
 
@@ -170,14 +183,20 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     final businessId = ref.read(requireBusinessIdProvider);
 
     if (businessId == null || businessId.isEmpty) {
-      AppSnack.error(context, 'Please sign in to manage products');
+      AppSnack.error(
+        context,
+        'Business information is unavailable.',
+      );
       return;
     }
 
     if (_availableCategoryIds.isNotEmpty &&
         (_selectedCategoryId == null ||
             !_availableCategoryIds.contains(_selectedCategoryId))) {
-      AppSnack.error(context, 'Please select a valid category');
+      AppSnack.error(
+        context,
+        'Please select a valid category',
+      );
       return;
     }
 
@@ -204,8 +223,12 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
             : null,
         description: _descriptionController.text.trim(),
         unit: ProductUnits.packet,
-        purchasePrice: double.parse(_purchasePriceController.text.trim()),
-        sellingPrice: double.parse(_sellingPriceController.text.trim()),
+        purchasePrice: double.parse(
+          _purchasePriceController.text.trim(),
+        ),
+        sellingPrice: double.parse(
+          _sellingPriceController.text.trim(),
+        ),
         stockQuantity: _initialStockQuantity,
         lowStockThreshold: _lowStockThreshold,
         imageUrl: imageUrl.isNotEmpty ? imageUrl : null,
@@ -222,26 +245,36 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         nameTokens: [],
       );
 
-      // Product persistence is not yet implemented in this page.
-      // Keep this variable ready for integration with the repository.
-      assert(product.id.isEmpty);
+      // Temporary audit identity until authentication is implemented.
+      const String developmentUid = 'development';
+
+      // Persist product and Cloudinary metadata to Firestore.
+      final productId = await ref.read(productWriterProvider).createProduct(
+            businessId: businessId,
+            product: product,
+            createdBy: developmentUid,
+          );
+
+      // Refresh the product list so the new product appears immediately.
+      await ref.read(productListProvider.notifier).refresh();
 
       if (!mounted) return;
 
       AppSnack.success(
         context,
-        'Product draft prepared. Firestore save is not yet implemented.',
+        'Product saved successfully',
       );
 
       widget.onProductAdded?.call();
 
-      if (mounted) {
-        Navigator.of(context).maybePop();
-      }
+      Navigator.of(context).maybePop();
     } catch (e) {
       if (!mounted) return;
 
-      AppSnack.error(context, 'Unable to prepare product: $e');
+      AppSnack.error(
+        context,
+        'Unable to save product: $e',
+      );
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -379,15 +412,15 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                       const TextInputType.numberWithOptions(decimal: true),
                   helperText: 'e.g. 80',
                   validator: (value) {
-                    if (value?.trim().isEmpty == true) return 'Required';
-
-                    if (double.tryParse(value!.trim()) == null) {
-                      return 'Invalid number';
+                    if (value?.trim().isEmpty == true) {
+                      return 'Required';
                     }
 
-                    if (double.parse(value.trim()) < 0) {
-                      return 'Cannot be negative';
-                    }
+                    final price = double.tryParse(value!.trim());
+
+                    if (price == null) return 'Invalid number';
+
+                    if (price < 0) return 'Cannot be negative';
 
                     return null;
                   },
@@ -400,15 +433,15 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                       const TextInputType.numberWithOptions(decimal: true),
                   helperText: 'e.g. 120',
                   validator: (value) {
-                    if (value?.trim().isEmpty == true) return 'Required';
-
-                    if (double.tryParse(value!.trim()) == null) {
-                      return 'Invalid number';
+                    if (value?.trim().isEmpty == true) {
+                      return 'Required';
                     }
 
-                    if (double.parse(value.trim()) < 0) {
-                      return 'Cannot be negative';
-                    }
+                    final price = double.tryParse(value!.trim());
+
+                    if (price == null) return 'Invalid number';
+
+                    if (price < 0) return 'Cannot be negative';
 
                     return null;
                   },
@@ -592,13 +625,16 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
             ],
           ),
         ),
+
         OutlinedButton(
           onPressed: _isSaving || _isUploading
               ? null
               : () => Navigator.of(context).maybePop(),
           child: const Text('Cancel'),
         ),
+
         const SizedBox(width: 8),
+
         FilledButton.icon(
           onPressed: _isSaving || _isUploading ? null : _submit,
           icon: _isSaving
@@ -616,8 +652,6 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
   @override
   Widget build(BuildContext context) {
-    final canManage = ref.watch(canManageProductsProvider);
-
     return AppShell(
       currentDestination: AppDestination.products,
       onDestinationSelected: widget.onSelectDestination,
@@ -625,7 +659,9 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildPageHeader(context),
+
           const SizedBox(height: 20),
+
           Expanded(
             child: SingleChildScrollView(
               child: Form(
@@ -637,25 +673,32 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _buildProductDetails(),
+
                         const SizedBox(height: 16),
+
                         _buildPricingSection(),
+
                         const SizedBox(height: 16),
+
                         _buildStockSection(),
+
                         const SizedBox(height: 16),
+
                         _buildImageSection(),
+
                         const SizedBox(height: 24),
+
                         Align(
                           alignment: Alignment.centerRight,
                           child: FilledButton.icon(
-                            onPressed: !canManage ||
-                                    _isSaving ||
-                                    _isUploading
+                            onPressed: _isSaving || _isUploading
                                 ? null
                                 : _submit,
                             icon: const Icon(Icons.save_outlined),
                             label: const Text('Save Product'),
                           ),
                         ),
+
                         const SizedBox(height: 24),
                       ],
                     ),

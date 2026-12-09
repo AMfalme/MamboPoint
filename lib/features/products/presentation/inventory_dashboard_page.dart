@@ -1,128 +1,305 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/widgets/app_snack.dart';
-import '../../../core/widgets/skeletons.dart';
 import '../../../models/product.dart';
-import '../../auth/providers/session_providers.dart';
 import '../domain/product_filter.dart';
-import '../providers/category_providers.dart';
 import '../providers/product_list_provider.dart';
 
 /// Inventory overview dashboard.
-class InventoryDashboardPage extends ConsumerStatefulWidget {
-  const InventoryDashboardPage({Key? key}) : super(key: key);
-  @override
-  ConsumerState<InventoryDashboardPage> createState() =>
-      _InventoryDashboardPageState();
-}
+///
+/// Uses the global AppShell provided by MyApp.
+/// Does not create its own Scaffold or AppBar.
+class InventoryDashboardPage extends ConsumerWidget {
+  const InventoryDashboardPage({super.key});
 
-class _InventoryDashboardPageState extends ConsumerState<InventoryDashboardPage> {
   @override
-  Widget build(BuildContext context) {
-    final products =
-        ref.watch(productListProvider).value?.products ?? const <Product>[];
-    final totalProducts = products.length;
-    final lowStockProducts =
-        products.where((p) => p.stockStatus == StockStatus.lowStock).length;
-    final outOfStockProducts =
-        products.where((p) => p.stockStatus == StockStatus.outOfStock).length;
-    final totalPurchaseValue =
-        products.fold(0.0, (sum, p) => sum + p.purchasePrice * p.stockQuantity);
-    final totalSellingValue =
-        products.fold(0.0, (sum, p) => sum + p.sellingPrice * p.stockQuantity);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final productState = ref.watch(productListProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Inventory Dashboard'),
+    return productState.when(
+      loading: () => const Center(
+        child: CircularProgressIndicator(),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24.0),
+      error: (error, stackTrace) => Center(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Inventory Overview',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+            const Icon(
+              Icons.error_outline,
+              size: 40,
             ),
-            const SizedBox(height: 24),
-            // Key metrics cards
-            Row(
-              children: [
-                _MetricCard(
-                  title: 'Total Products',
-                  value: totalProducts.toString(),
-                  icon: Icons.inventory,
-                ),
-                _MetricCard(
-                  title: 'Low Stock',
-                  value: lowStockProducts.toString(),
-                  icon: Icons.warning,
-                  color: Colors.orange,
-                ),
-                _MetricCard(
-                  title: 'Out of Stock',
-                  value: outOfStockProducts.toString(),
-                  icon: Icons.shopping_basket_outlined,
-                  color: Colors.red,
-                ),
-              ],
-              const SizedBox(height: 24),
-              // Total valuation
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: 12),
+            const Text('Unable to load inventory'),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () {
+                ref.read(productListProvider.notifier).refresh();
+              },
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+      data: (state) {
+        final List<Product> products = state.products;
+
+        final int totalProducts = products.length;
+
+        final int lowStockProducts = products
+            .where((product) =>
+                product.stockStatus == StockStatus.lowStock)
+            .length;
+
+        final int outOfStockProducts = products
+            .where((product) =>
+                product.stockStatus == StockStatus.outOfStock)
+            .length;
+
+        final double totalPurchaseValue = products.fold(
+          0.0,
+          (sum, product) =>
+              sum + product.purchasePrice * product.stockQuantity,
+        );
+
+        final double totalSellingValue = products.fold(
+          0.0,
+          (sum, product) =>
+              sum + product.sellingPrice * product.stockQuantity,
+        );
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final bool narrow = constraints.maxWidth < 600;
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Inventory Overview',
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineSmall
+                        ?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  Text(
+                    'Monitor your stock levels and inventory valuation.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
+                        ),
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  // Inventory metrics.
+                  if (narrow)
+                    Column(
+                      children: [
+                        _MetricCard(
+                          title: 'Total Products',
+                          value: totalProducts.toString(),
+                          icon: Icons.inventory_2_outlined,
+                        ),
+                        _MetricCard(
+                          title: 'Low Stock',
+                          value: lowStockProducts.toString(),
+                          icon: Icons.warning_amber_outlined,
+                          color: Colors.orange,
+                        ),
+                        _MetricCard(
+                          title: 'Out of Stock',
+                          value: outOfStockProducts.toString(),
+                          icon: Icons.remove_shopping_cart_outlined,
+                          color: Colors.red,
+                        ),
+                      ],
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _MetricCard(
+                            title: 'Total Products',
+                            value: totalProducts.toString(),
+                            icon: Icons.inventory_2_outlined,
+                          ),
+                        ),
+                        Expanded(
+                          child: _MetricCard(
+                            title: 'Low Stock',
+                            value: lowStockProducts.toString(),
+                            icon: Icons.warning_amber_outlined,
+                            color: Colors.orange,
+                          ),
+                        ),
+                        Expanded(
+                          child: _MetricCard(
+                            title: 'Out of Stock',
+                            value: outOfStockProducts.toString(),
+                            icon: Icons.remove_shopping_cart_outlined,
+                            color: Colors.red,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                  const SizedBox(height: 24),
+
+                  // Inventory valuation.
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Total Inventory Valuation',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+
+                          const SizedBox(height: 20),
+
+                          _ValuationRow(
+                            title: 'At Purchase Price',
+                            value: totalPurchaseValue,
+                          ),
+
+                          const SizedBox(height: 16),
+
+                          _ValuationRow(
+                            title: 'At Selling Price',
+                            value: totalSellingValue,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 28),
+
+                  // Products section.
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Total Inventory Valuation',
-                        style:
-                            TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
+                      Text(
+                        'Products',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleLarge
+                            ?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'At Purchase Price',
-                            style: TextStyle(fontSize: 16),
-                          ),
-                          Text(
-                            '\$${totalPurchaseValue.toStringAsFixed(2)}',
-                            style:
-                                const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'At Selling Price',
-                            style: TextStyle(fontSize: 16),
-                          ),
-                          Text(
-                            '\$${totalSellingValue.toStringAsFixed(2)}',
-                            style:
-                                const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      Text(
+                        '$totalProducts items',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
-                ),
+
+                  const SizedBox(height: 12),
+
+                  if (products.isEmpty)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(
+                          child: Text('No products available.'),
+                        ),
+                      ),
+                    )
+                  else
+                    ...products.map(
+                      (product) => _ProductCard(
+                        product: product,
+                      ),
+                    ),
+
+                  const SizedBox(height: 24),
+                ],
               ),
-            const SizedBox(height: 24),
-            // Products list
-            const Text(
-              'Products',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Inventory metric card.
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    required this.title,
+    required this.value,
+    required this.icon,
+    this.color,
+  });
+
+  final String title;
+  final String value;
+  final IconData icon;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: (color ?? theme.colorScheme.primary)
+                    .withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                icon,
+                color: color ?? theme.colorScheme.primary,
+                size: 26,
+              ),
             ),
-            const SizedBox(height: 8),
-            ...products.map((product) => _ProductCard(product: product)),
-            const SizedBox(height: 24),
+
+            const SizedBox(width: 16),
+
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    value,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -130,61 +307,74 @@ class _InventoryDashboardPageState extends ConsumerState<InventoryDashboardPage>
   }
 }
 
-class _MetricCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color? color;
-  const _MetricCard({
+/// Inventory valuation row.
+class _ValuationRow extends StatelessWidget {
+  const _ValuationRow({
     required this.title,
     required this.value,
-    required this.icon,
-    this.color,
   });
+
+  final String title;
+  final double value;
+
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            children: [
-              Icon(icon, size: 32, color: color),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                style: const TextStyle(fontSize: 14, color: Colors.grey),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                value,
-                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              ),
-            ],
+    final ThemeData theme = Theme.of(context);
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: theme.textTheme.bodyMedium,
           ),
         ),
-      ),
+        const SizedBox(width: 12),
+        Text(
+          '\$${value.toStringAsFixed(2)}',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
     );
   }
 }
 
+/// Individual product card.
 class _ProductCard extends StatelessWidget {
+  const _ProductCard({
+    required this.product,
+  });
+
   final Product product;
-  const _ProductCard({required this.product});
+
   @override
   Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        title: Text(product.name),
-        subtitle: Text('SKU: ${product.sku} • Stock: ${product.stockQuantity}'),
-        trailing: Text(
-          '${product.stockQuantity > 0 ? '\$${product.sellingPrice.toStringAsFixed(2)}' : 'Out of Stock'}',
-          style: const TextStyle(fontWeight: FontWeight.bold),
+        leading: const Icon(
+          Icons.inventory_2_outlined,
         ),
-        onTap: () {
-          // Navigate to product details
-        },
+        title: Text(product.name),
+        subtitle: Text(
+          'SKU: ${product.sku} • Stock: ${product.stockQuantity}',
+        ),
+        trailing: Text(
+          product.stockQuantity > 0
+              ? '\$${product.sellingPrice.toStringAsFixed(2)}'
+              : 'Out of Stock',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: product.stockQuantity > 0
+                ? theme.colorScheme.onSurface
+                : theme.colorScheme.error,
+          ),
+        ),
       ),
     );
   }

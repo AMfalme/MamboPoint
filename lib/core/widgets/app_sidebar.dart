@@ -1,19 +1,11 @@
+
 import 'package:flutter/material.dart';
 
 import '../navigation/app_destination.dart';
 import '../theme/app_colors.dart';
 import 'mambo_logo.dart';
 
-/// The persistent navigation rail that frames the product list.
-///
-/// Follows the POS reference layout: the brand lockup sits at the top, the
-/// destinations run down the left edge, and the active one is filled with the
-/// mint accent so the current screen is unmistakable at a glance.
-///
-/// The rail can be minimised to a 72px strip of icons. It is a [Row] child
-/// rather than a [Drawer] because a POS runs on a tablet all day — the shell
-/// must never be able to cover the products it is selling.
-class AppSidebar extends StatelessWidget {
+class AppSidebar extends StatefulWidget {
   const AppSidebar({
     super.key,
     this.current = AppDestination.products,
@@ -22,173 +14,320 @@ class AppSidebar extends StatelessWidget {
     this.onSelect,
   });
 
-  /// The destination currently on screen.
   final AppDestination current;
-
-  /// Renders as an icon-only rail when true.
   final bool collapsed;
-
-  /// Called when the minimise/expand control is pressed.
   final VoidCallback? onToggleCollapsed;
-
-  /// Called when a destination is chosen. Only the current destination is
-  /// enabled, because the other modules are not built yet.
   final ValueChanged<AppDestination>? onSelect;
+
+  @override
+  State<AppSidebar> createState() => _AppSidebarState();
+}
+
+class _AppSidebarState extends State<AppSidebar> {
+  late final Set<String> _expandedGroups = <String>{
+    if (widget.current == AppDestination.products ||
+        widget.current == AppDestination.inventory ||
+        widget.current == AppDestination.stockOverview)
+      'Inventory',
+    if (widget.current == AppDestination.sales ||
+        widget.current == AppDestination.customers)
+      'Sales',
+  };
+
+  void _toggleGroup(String group) {
+    setState(() {
+      if (_expandedGroups.contains(group)) {
+        _expandedGroups.remove(group);
+      } else {
+        _expandedGroups.add(group);
+      }
+    });
+  }
+
+  void _selectDestination(AppDestination destination) {
+    widget.onSelect?.call(destination);
+  }
+
+  void _showPlaceholder(String label) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label is coming soon.'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
 
     return Container(
-      width: collapsed
+      width: widget.collapsed
           ? AppBreakpoints.sidebarRailWidthCollapsed
           : AppBreakpoints.sidebarWidth,
       decoration: BoxDecoration(
-        color: scheme.surface,
+        color: const Color(0xFFF0EFFB),
         border: Border(
           right: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.8),
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
           ),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _Brand(collapsed: collapsed),
-          Divider(color: scheme.outlineVariant.withValues(alpha: 0.6)),
-          const SizedBox(height: AppSpacing.sm),
-          // Expanded so a longer list of destinations would scroll rather than
-          // overflow if more are added later.
+        children: [
+          _buildBrand(),
+
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.md,
-                vertical: AppSpacing.xs,
+                vertical: AppSpacing.sm,
               ),
-              children: <Widget>[
-                for (final AppDestination destination in AppDestination.values)
-                  _DestinationTile(
-                    destination: destination,
-                    isCurrent: destination == current,
-                    collapsed: collapsed,
-                    onTap: onSelect == null
-                        ? null
-                        : () => onSelect!(destination),
-                  ),
+              children: [
+                _buildSingleItem(
+                  label: 'Dashboard',
+                  icon: Icons.dashboard_outlined,
+                  selected: widget.current == AppDestination.dashboard,
+                  onTap: () =>
+                      _selectDestination(AppDestination.dashboard),
+                ),
+
+                const SizedBox(height: AppSpacing.xs),
+
+                _buildGroup(
+                  label: 'Inventory',
+                  icon: Icons.inventory_2_outlined,
+                  selected: widget.current == AppDestination.inventory ||
+                      widget.current == AppDestination.products ||
+                      widget.current == AppDestination.stockOverview,
+                  children: [
+                    _SubmenuItem(
+                      label: 'Products',
+                      icon: Icons.widgets_outlined,
+                      selected: widget.current == AppDestination.products,
+                      onTap: () =>
+                          _selectDestination(AppDestination.products),
+                    ),
+                    _SubmenuItem(
+                      label: 'Stock Overview',
+                      icon: Icons.stacked_bar_chart_outlined,
+                      selected:
+                          widget.current == AppDestination.stockOverview,
+                      onTap: () =>
+                          _selectDestination(AppDestination.stockOverview),
+                    ),
+                    _SubmenuItem(
+                      label: 'Categories',
+                      icon: Icons.category_outlined,
+                      onTap: () => _showPlaceholder('Categories'),
+                    ),
+                    _SubmenuItem(
+                      label: 'Stock Levels',
+                      icon: Icons.inventory_outlined,
+                      onTap: () => _showPlaceholder('Stock Levels'),
+                    ),
+                    _SubmenuItem(
+                      label: 'Stock Adjustments',
+                      icon: Icons.tune_outlined,
+                      onTap: () => _showPlaceholder('Stock Adjustments'),
+                    ),
+                  ],
+                ),
+
+                _buildGroup(
+                  label: 'Purchases',
+                  icon: Icons.shopping_cart_outlined,
+                  children: [
+                    _SubmenuItem(
+                      label: 'Suppliers',
+                      icon: Icons.local_shipping_outlined,
+                      onTap: () => _showPlaceholder('Suppliers'),
+                    ),
+                    _SubmenuItem(
+                      label: 'Purchase Orders',
+                      icon: Icons.receipt_long_outlined,
+                      onTap: () => _showPlaceholder('Purchase Orders'),
+                    ),
+                    _SubmenuItem(
+                      label: 'Goods Received',
+                      icon: Icons.inventory_outlined,
+                      onTap: () => _showPlaceholder('Goods Received'),
+                    ),
+                    _SubmenuItem(
+                      label: 'Purchase Returns',
+                      icon: Icons.assignment_return_outlined,
+                      onTap: () => _showPlaceholder('Purchase Returns'),
+                    ),
+                  ],
+                ),
+
+                _buildGroup(
+                  label: 'Sales',
+                  icon: Icons.trending_up_rounded,
+                  selected: widget.current == AppDestination.sales ||
+                      widget.current == AppDestination.customers,
+                  children: [
+                    _SubmenuItem(
+                      label: 'New Sale',
+                      icon: Icons.point_of_sale_outlined,
+                      onTap: () =>
+                          _selectDestination(AppDestination.sales),
+                    ),
+                    _SubmenuItem(
+                      label: 'Sales History',
+                      icon: Icons.history_rounded,
+                      onTap: () => _showPlaceholder('Sales History'),
+                    ),
+                    _SubmenuItem(
+                      label: 'Customers',
+                      icon: Icons.people_outline_rounded,
+                      selected:
+                          widget.current == AppDestination.customers,
+                      onTap: () =>
+                          _selectDestination(AppDestination.customers),
+                    ),
+                    _SubmenuItem(
+                      label: 'Sales Returns',
+                      icon: Icons.assignment_return_outlined,
+                      onTap: () => _showPlaceholder('Sales Returns'),
+                    ),
+                  ],
+                ),
+
+                _buildSingleItem(
+                  label: 'Reports',
+                  icon: Icons.analytics_outlined,
+                  onTap: () => _showPlaceholder('Reports'),
+                ),
+
+                _buildSingleItem(
+                  label: 'Documents',
+                  icon: Icons.description_outlined,
+                  onTap: () => _showPlaceholder('Documents'),
+                ),
+
+                _buildSingleItem(
+                  label: 'User Management',
+                  icon: Icons.person_outline_rounded,
+                  onTap: () => _showPlaceholder('User Management'),
+                ),
+
+                _buildSingleItem(
+                  label: 'Store Management',
+                  icon: Icons.store_outlined,
+                  onTap: () => _showPlaceholder('Store Management'),
+                ),
               ],
             ),
           ),
-          if (onToggleCollapsed != null)
-            _CollapseControl(
-              collapsed: collapsed,
-              onPressed: onToggleCollapsed!,
+
+          const Divider(height: 1, color: Color(0xFFDCD9ED)),
+
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
             ),
+            child: Column(
+              children: [
+                _buildSingleItem(
+                  label: 'Settings',
+                  icon: Icons.settings_outlined,
+                  selected: widget.current == AppDestination.settings,
+                  onTap: () =>
+                      _selectDestination(AppDestination.settings),
+                ),
+                _buildSingleItem(
+                  label: 'Logout',
+                  icon: Icons.logout_rounded,
+                  foreground: const Color(0xFFB42318),
+                  onTap: () => _showPlaceholder('Logout'),
+                ),
+              ],
+            ),
+          ),
+
+          if (widget.onToggleCollapsed != null)
+            _buildCollapseControl(),
         ],
       ),
     );
   }
-}
 
-/// Brand lockup at the top of the rail. Centred and always shown — collapsing
-/// the sidebar must not hide which application this is.
-class _Brand extends StatelessWidget {
-  const _Brand({required this.collapsed});
-
-  final bool collapsed;
-
-  @override
-  Widget build(BuildContext context) {
-    if (collapsed) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
-        child: Center(child: MamboLogo(markSize: 34, showWordmark: false)),
-      );
-    }
-
-    return const Padding(
+  Widget _buildBrand() {
+    return Padding(
       padding: EdgeInsets.fromLTRB(
-        AppSpacing.md,
+        widget.collapsed ? AppSpacing.xs : AppSpacing.md,
         AppSpacing.xl,
-        AppSpacing.md,
-        AppSpacing.lg,
+        widget.collapsed ? AppSpacing.xs : AppSpacing.md,
+        AppSpacing.xl,
       ),
-      child: Center(child: MamboLogo(markSize: 40)),
+      child: widget.collapsed
+          ? const Center(
+              child: MamboLogo(markSize: 36, showWordmark: false),
+            )
+          : const Align(
+              alignment: Alignment.centerLeft,
+              child: MamboLogo(markSize: 36),
+            ),
     );
   }
-}
 
-/// One destination row.
-///
-/// The active row carries the mint fill from the reference design; every other
-/// row stays flat until hovered, so the accent only ever means "you are here".
-class _DestinationTile extends StatelessWidget {
-  const _DestinationTile({
-    required this.destination,
-    required this.isCurrent,
-    required this.collapsed,
-    this.onTap,
-  });
-
-  final AppDestination destination;
-  final bool isCurrent;
-  final bool collapsed;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-
-    // The current screen is not a link: it is already displayed.
-    final bool enabled = !isCurrent && onTap != null;
-
-    final Color background = isCurrent
-        ? AppColors.brandMint.withValues(alpha: 0.28)
-        : Colors.transparent;
-    final Color foreground = isCurrent
-        ? AppColors.brandTeal
-        : enabled
-        ? scheme.onSurfaceVariant
-        : scheme.onSurfaceVariant.withValues(alpha: 0.55);
-
-    final Widget label = Text(
-      destination.label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium?.copyWith(
-        fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-        color: foreground,
-        height: 1.2,
-      ),
-    );
+  Widget _buildSingleItem({
+    required String label,
+    required IconData icon,
+    required VoidCallback onTap,
+    bool selected = false,
+    Color? foreground,
+  }) {
+    final Color color = foreground ??
+        (selected ? Colors.white : const Color(0xFF20202A));
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.xs),
       child: Tooltip(
-        // Only meaningful once the label itself is hidden.
-        message: collapsed ? destination.label : '',
+        message: widget.collapsed ? label : '',
         child: Material(
-          color: background,
-          borderRadius: BorderRadius.circular(10),
+          color: selected
+              ? const Color(0xFF3735F5)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: collapsed ? 0 : AppSpacing.md,
-                vertical: AppSpacing.md,
-              ),
-              child: Row(
-                mainAxisAlignment: collapsed
-                    ? MainAxisAlignment.center
-                    : MainAxisAlignment.start,
-                children: <Widget>[
-                  Icon(destination.icon, size: 20, color: foreground),
-                  if (!collapsed) ...<Widget>[
-                    const SizedBox(width: AppSpacing.md),
-                    Expanded(child: label),
+            borderRadius: BorderRadius.circular(9),
+            child: SizedBox(
+              height: 46,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.collapsed ? 0 : AppSpacing.md,
+                ),
+                child: Row(
+                  mainAxisAlignment: widget.collapsed
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: [
+                    Icon(icon, size: 21, color: color),
+                    if (!widget.collapsed) ...[
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 14,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -196,56 +335,123 @@ class _DestinationTile extends StatelessWidget {
       ),
     );
   }
-}
 
-/// Minimise / expand control, pinned to the bottom of the rail.
-class _CollapseControl extends StatelessWidget {
-  const _CollapseControl({required this.collapsed, required this.onPressed});
+  Widget _buildGroup({
+    required String label,
+    required IconData icon,
+    required List<_SubmenuItem> children,
+    bool selected = false,
+  }) {
+    final bool expanded = _expandedGroups.contains(label);
 
-  final bool collapsed;
-  final VoidCallback onPressed;
+    return Column(
+      children: [
+        _buildSingleItem(
+          label: label,
+          icon: icon,
+          selected: selected && !widget.collapsed,
+          onTap: () => _toggleGroup(label),
+        ),
+        if (expanded)
+          ...children.map(_buildSubmenuItem),
+      ],
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
+  Widget _buildSubmenuItem(_SubmenuItem item) {
+    final Color foreground = item.selected
+        ? const Color(0xFF3735F5)
+        : const Color(0xFF555565);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        AppSpacing.xs,
-        AppSpacing.md,
-        AppSpacing.md,
+      padding: EdgeInsets.only(
+        left: widget.collapsed ? 0 : AppSpacing.lg,
+        bottom: AppSpacing.xs,
       ),
       child: Tooltip(
-        message: collapsed ? 'Expand menu' : 'Minimise menu',
+        message: widget.collapsed ? item.label : '',
         child: Material(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(10),
+          color: item.selected
+              ? const Color(0xFFDEDEFF)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
           child: InkWell(
-            onTap: onPressed,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+            onTap: item.onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: 38,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.collapsed ? 0 : AppSpacing.sm,
+                ),
+                child: Row(
+                  mainAxisAlignment: widget.collapsed
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: [
+                    Icon(item.icon, size: 17, color: foreground),
+                    if (!widget.collapsed) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: foreground,
+                            fontSize: 12.5,
+                            fontWeight: item.selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCollapseControl() {
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Tooltip(
+        message: widget.collapsed ? 'Expand menu' : 'Minimise menu',
+        child: Material(
+          color: const Color(0xFFE6E5F3),
+          borderRadius: BorderRadius.circular(9),
+          child: InkWell(
+            onTap: widget.onToggleCollapsed,
+            borderRadius: BorderRadius.circular(9),
+            child: SizedBox(
+              height: 42,
               child: Row(
-                mainAxisAlignment: collapsed
+                mainAxisAlignment: widget.collapsed
                     ? MainAxisAlignment.center
                     : MainAxisAlignment.start,
-                children: <Widget>[
+                children: [
+                  if (!widget.collapsed)
+                    const SizedBox(width: AppSpacing.md),
                   Icon(
-                    collapsed
+                    widget.collapsed
                         ? Icons.chevron_right_rounded
                         : Icons.chevron_left_rounded,
-                    size: 20,
-                    color: scheme.onSurfaceVariant,
+                    size: 21,
+                    color: const Color(0xFF555565),
                   ),
-                  if (!collapsed) ...<Widget>[
+                  if (!widget.collapsed) ...[
                     const SizedBox(width: AppSpacing.md),
-                    Text(
+                    const Text(
                       'Minimise',
                       style: TextStyle(
                         fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF555565),
                       ),
                     ),
                   ],
@@ -257,4 +463,18 @@ class _CollapseControl extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SubmenuItem {
+  const _SubmenuItem({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.selected = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool selected;
 }
