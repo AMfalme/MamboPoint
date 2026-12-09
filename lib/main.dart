@@ -1,13 +1,16 @@
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import 'core/layout/app_shell.dart';
+import 'core/navigation/app_destination.dart';
 import 'core/preview/preview_data.dart';
-import 'core/preview/preview_products_page.dart';
-import 'features/products/presentation/products_page.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/providers/session_providers.dart';
+import 'features/products/presentation/products_page.dart';
+import 'features/products/presentation/inventory_dashboard_page.dart';
 import 'features/products/providers/category_providers.dart';
 import 'features/products/providers/product_list_provider.dart';
 import 'firebase_options.dart';
@@ -17,35 +20,38 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Date symbols for non-en_US locales must be initialized before any
-  // DateFormat use, otherwise intl throws LocaleDataException. The local
-  // build bundles every locale, so one call covers the whole app.
+
   await initializeDateFormatting('en', null);
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
 
   await testFirestore();
+
   runApp(
     ProviderScope(
       overrides: [
-        // Review mode: show the built Product Management screens backed by
-        // an in-memory catalogue, so no signed-in session or Firestore data
-        // is needed to review what has been built so far.
-        productReaderProvider.overrideWithValue(PreviewProductReader()),
-        requireBusinessIdProvider.overrideWithValue(PreviewCatalog.businessId),
-        currentUserRoleProvider.overrideWithValue(UserRole.manager),
+        // Review mode: use the in-memory product catalogue.
+        productReaderProvider.overrideWithValue(
+          PreviewProductReader(),
+        ),
+        requireBusinessIdProvider.overrideWithValue(
+          PreviewCatalog.businessId,
+        ),
+        currentUserRoleProvider.overrideWithValue(
+          UserRole.manager,
+        ),
         categoriesProvider.overrideWith(
-          (ref) => Stream<List<Category>>.value(PreviewCatalog.categories),
+          (ref) => Stream<List<Category>>.value(
+            PreviewCatalog.categories,
+          ),
         ),
       ],
       child: const MyApp(),
     ),
   );
 }
-
-
-
-
-
 
 Future<void> testFirestore() async {
   try {
@@ -61,18 +67,57 @@ Future<void> testFirestore() async {
     print('FIRESTORE ERROR: $e');
   }
 }
-class MyApp extends StatelessWidget {
+
+/// Main application entry point.
+///
+/// Owns the active navigation destination and provides
+/// one shared AppShell for all application pages.
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  AppDestination _currentDestination = AppDestination.products;
+
+  /// Handles navigation selections from the global sidebar.
+  void _selectDestination(AppDestination destination) {
+    setState(() {
+      _currentDestination = destination;
+    });
+  }
+
+  /// Resolves the currently selected destination to its page.
+  Widget _buildCurrentPage() {
+    switch (_currentDestination) {
+      case AppDestination.products:
+        return const ProductsPage();
+
+      case AppDestination.stockOverview:
+        return const InventoryDashboardPage();
+
+      default:
+        return Center(
+          child: Text(
+            '${_currentDestination.label} is coming soon.',
+            style: const TextStyle(fontSize: 16),
+          ),
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'MamboPoint',
       theme: AppTheme.light(),
-      // Temporary review entry point: only the built Product Management
-      // module is shown. Auth-gated routing lands with the next phase; the
-      // overrides above stand in for the signed-in session.
-      home: const PreviewProductsPage(),
+      home: AppShell(
+        currentDestination: _currentDestination,
+        onDestinationSelected: _selectDestination,
+        child: _buildCurrentPage(),
+      ),
     );
   }
 }
