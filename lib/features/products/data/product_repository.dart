@@ -78,6 +78,24 @@ class ProductRepository implements ProductReader {
     }
   }
 
+  /// Toggles a product's active status (spec sections 9 and 19).
+  /// Fetches the current product, inverts [isActive], and writes it back
+  /// to Firestore. The caller is responsible for refreshing the product
+  /// list after the write completes.
+  Future<void> toggleProductActive({
+    required String businessId,
+    required String productId,
+  }) async {
+    final product =
+        await getProduct(businessId: businessId, productId: productId);
+
+    if (product == null) return;
+
+    await _productsRef(businessId).doc(productId).update({
+      'isActive': !product.isActive,
+    });
+  }
+
   /// Watches a single product. Used by the details view so an edit made on
   /// another device appears without a manual refresh.
   Stream<Product?> watchProduct({

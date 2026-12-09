@@ -38,6 +38,7 @@ class PreviewProductReader implements ProductReader {
     final List<Product> matching = _products
         .where(filter.matches)
         .toList(growable: false);
+
     _sortInPlace(matching, filter.sort);
 
     int start = 0;
@@ -53,6 +54,21 @@ class PreviewProductReader implements ProductReader {
       hasMore: hasMore,
       cursor: hasMore ? end : null,
     );
+  }
+
+  @override
+  Future<void> toggleProductActive({
+    required String businessId,
+    required String productId,
+  }) async {
+    // In-memory toggle for preview - just flip the isActive state
+    final productIndex =
+        _products.indexWhere((product) => product.id == productId);
+    if (productIndex != -1) {
+      _products[productIndex] = _products[productIndex].copyWith(
+        isActive: !_products[productIndex].isActive,
+      );
+    }
   }
 
   void _sortInPlace(List<Product> products, ProductSortOrder sort) {

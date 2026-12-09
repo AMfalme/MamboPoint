@@ -50,4 +50,12 @@ abstract interface class ProductReader {
     Object? cursor,
     int limit,
   });
+
+  /// Toggles a product's active status in Firestore.
+  ///
+  /// The caller is responsible for refreshing the product list after the write completes.
+  Future<void> toggleProductActive({
+    required String businessId,
+    required String productId,
+  });
 }

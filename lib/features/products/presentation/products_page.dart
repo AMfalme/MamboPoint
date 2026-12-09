@@ -10,6 +10,7 @@ import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/error_state.dart';
 import '../../../core/widgets/mambo_logo.dart';
 import '../../../core/widgets/skeletons.dart';
+import '../../../features/auth/providers/session_providers.dart';
 import '../../../features/cart/presentation/widgets/transaction_panel.dart';
 import '../../../features/cart/providers/cart_provider.dart';
 import '../../../features/products/presentation/add_product_page.dart';
@@ -44,6 +45,7 @@ class ProductsPage extends ConsumerStatefulWidget {
     this.onSelectDestination,
     this.showSidebar = true,
     this.showTransaction = true,
+    this.showAddProduct = true,
   });
 
   final VoidCallback? onAddProduct;
@@ -61,6 +63,9 @@ class ProductsPage extends ConsumerStatefulWidget {
   /// (tests, and the eventual per-section routes).
   final bool showSidebar;
   final bool showTransaction;
+
+  /// Whether to show the Add Product button in the header.
+  final bool showAddProduct;
 
   @override
   ConsumerState<ProductsPage> createState() => _ProductsPageState();
@@ -81,10 +86,25 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
   bool _sidebarCollapsed = false;
   bool _transactionCollapsed = false;
 
+  /// Internal navigation handlers used when callbacks are not supplied by a
+  /// parent widget. These ensure the page is fully functional on its own.
+  ValueChanged<Product>? _internalOnViewProduct;
+  ValueChanged<Product>? _internalOnEditProduct;
+  ValueChanged<Product>? _internalOnToggleActive;
+
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // Initialize internal handlers that work independently of callbacks
+    _internalOnViewProduct = _navigateToProductDetails;
+    _internalOnEditProduct = _navigateToEditProductWithRefresh;
+    _internalOnToggleActive = _toggleProductActiveInternal;
   }
 
   @override
@@ -169,8 +189,36 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       collapsed: _sidebarCollapsed || defaultCollapsed,
       onToggleCollapsed: () =>
           setState(() => _sidebarCollapsed = !_sidebarCollapsed),
-      onSelect: widget.onSelectDestination,
+      onSelect: (AppDestination destination) {
+        _handleDestinationSelection(destination);
+      },
     );
+  }
+
+  /// Handles navigation for the different destination options.
+  ///
+  /// When the Inventory destination is selected, navigate to the inventory
+  /// management page. Other destinations are handled by the parent widget.
+  void _handleDestinationSelection(AppDestination destination) {
+    switch (destination) {
+      case AppDestination.inventory:
+        // Navigate to inventory management
+        if (widget.onSelectDestination != null) {
+          widget.onSelectDestination!(AppDestination.inventory);
+        }
+        // Close the sidebar after selection
+        if (widget.showSidebar) {
+          setState(() {
+            _sidebarCollapsed = true;
+          });
+        }
+        break;
+      default:
+        // For other destinations, use the provided callback
+        if (widget.onSelectDestination != null) {
+          widget.onSelectDestination!(destination);
+        }
+    }
   }
 
   /// The transaction panel, or the collapsed rail in its place.
@@ -211,7 +259,13 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _PageHeader(onAddProduct: widget.onAddProduct, onViewProduct: widget.onViewProduct, onEditProduct: widget.onEditProduct, onAddProductFallback: _navigateToAddProduct),
+                  _PageHeader(
+                    onAddProduct: widget.onAddProduct ?? _navigateToAddProduct,
+                    onViewProduct: widget.onViewProduct ?? _internalOnViewProduct!,
+                    onEditProduct: widget.onEditProduct ?? _internalOnEditProduct!,
+                    onAddProductFallback: _navigateToAddProduct,
+                    showAddProduct: widget.showAddProduct,
+                  ),
                   const SizedBox(height: AppSpacing.md),
                   ProductFilters(searchController: _searchController),
                   const SizedBox(height: AppSpacing.md),
@@ -354,9 +408,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                 child: ProductTable(
                   products: products,
                   canManage: canManage,
-                  onView: widget.onViewProduct,
-                  onEdit: widget.onEditProduct,
-                  onToggleActive: widget.onToggleActive,
+                  onView: widget.onViewProduct ?? _internalOnViewProduct!,
+                  onEdit: widget.onEditProduct ?? _internalOnEditProduct!,
+                  onToggleActive: widget.onToggleActive ?? _internalOnToggleActive!,
                 ),
               );
             }
@@ -370,9 +424,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                 child: ProductGrid(
                   products: products,
                   canManage: canManage,
-                  onView: widget.onViewProduct,
-                  onEdit: widget.onEditProduct,
-                  onToggleActive: widget.onToggleActive,
+                  onView: widget.onViewProduct ?? _internalOnViewProduct!,
+                  onEdit: widget.onEditProduct ?? _internalOnEditProduct!,
+                  onToggleActive: widget.onToggleActive ?? _internalOnToggleActive!,
                   // Hovering a tile reveals the add control, and the grid is
                   // the only presentation that offers it: the table and card
                   // list are inventory views, not till views.
@@ -473,10 +527,14 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     });
   }
 
-  /// Navigate to the Edit Product page for the given product.
-  /// The [onProductUpdated] callback refreshes the product list after editing.
-  void _navigateToEditProduct(Product product, VoidCallback onProductUpdated) {
+  /// Navigate to the Edit Product page for the given product and refresh
+  /// the product list after editing.
+  void _navigateToEditProductWithRefresh(Product product) {
     if (!context.mounted) return;
+    final VoidCallback onProductUpdated = () {
+      if (!context.mounted) return;
+      ref.read(productListProvider.notifier).refresh();
+    };
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => EditProductPage(
@@ -484,7 +542,44 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
           onProductUpdated: onProductUpdated,
         ),
       ),
-    );
+    ).then((_) {
+      // Also refresh after the edit page closes
+      if (!context.mounted) return;
+      ref.read(productListProvider.notifier).refresh();
+    });
+  }
+
+  /// Toggle a product's active status in Firestore.
+  /// Uses the repository to update [isActive] and then refreshes the list.
+  Future<void> _toggleProductActiveInternal(Product product) async {
+    if (!context.mounted) return;
+
+    final businessId =
+        ref.watch(requireBusinessIdProvider) as String?;
+    if (businessId == null || businessId.isEmpty) {
+      AppSnack.error(context, 'Please sign in to manage products');
+      return;
+    }
+
+    try {
+      // Use the repository to toggle the product's active status
+      await ref.read(productReaderProvider).toggleProductActive(
+        businessId: businessId,
+        productId: product.id,
+      );
+
+      // Refresh the product list to reflect the change
+      if (!context.mounted) return;
+      ref.read(productListProvider.notifier).refresh();
+
+      AppSnack.success(context, 'Product status updated successfully');
+    } on AppException catch (error) {
+      if (!context.mounted) return;
+      AppSnack.error(context, error.userMessage);
+    } catch (error) {
+      if (!context.mounted) return;
+      AppSnack.error(context, 'Failed to update product status');
+    }
   }
 }
 
@@ -496,12 +591,14 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 class _PageHeader extends StatelessWidget {
   const _PageHeader({
     required this.onAddProduct,
+    required this.showAddProduct,
     required this.onViewProduct,
     required this.onEditProduct,
     this.onAddProductFallback,
   });
 
   final VoidCallback? onAddProduct;
+  final bool showAddProduct;
   final ValueChanged<Product>? onViewProduct;
   final ValueChanged<Product>? onEditProduct;
   final VoidCallback? onAddProductFallback;
@@ -564,7 +661,7 @@ class _PageHeader extends StatelessWidget {
                 Expanded(child: title),
                 if (narrow) ...<Widget>[
                   const SizedBox(height: AppSpacing.sm),
-                  addButton,
+                  if (showAddProduct)  addButton,
                 ],
                 if (!narrow) ...<Widget>[addButton],
               ],

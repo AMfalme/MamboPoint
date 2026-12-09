@@ -1,0 +1,13 @@
+
+  @override
+  Future<void> toggleProductActive({
+    required String businessId,
+    required String productId,
+  }) async {
+    # In-memory toggle - just flip the isActive state in the catalog
+    product_index =
+        catalog.indexWhere((product) => product.id == productId)
+    if product_index != -1:
+      catalog[product_index] =
+          catalog[product_index].copyWith(isActive: !catalog[product_index].isActive)
+  }
