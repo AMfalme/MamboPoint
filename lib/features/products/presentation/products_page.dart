@@ -211,7 +211,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _PageHeader(onAddProduct: widget.onAddProduct, onViewProduct: widget.onViewProduct, onEditProduct: widget.onEditProduct),
+                  _PageHeader(onAddProduct: widget.onAddProduct, onViewProduct: widget.onViewProduct, onEditProduct: widget.onEditProduct, onAddProductFallback: _navigateToAddProduct),
                   const SizedBox(height: AppSpacing.md),
                   ProductFilters(searchController: _searchController),
                   const SizedBox(height: AppSpacing.md),
@@ -290,9 +290,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
         title: 'No products yet',
         message:
             'Add your first product to start building your product catalogue.',
-        actionLabel: widget.onAddProduct == null ? null : 'Add Product',
+        actionLabel: widget.onAddProduct == null ? 'Add Product' : null,
         actionIcon: Icons.add,
-        onAction: widget.onAddProduct,
+        onAction: widget.onAddProduct ?? _navigateToAddProduct,
       ),
     );
   }
@@ -498,11 +498,13 @@ class _PageHeader extends StatelessWidget {
     required this.onAddProduct,
     required this.onViewProduct,
     required this.onEditProduct,
+    this.onAddProductFallback,
   });
 
   final VoidCallback? onAddProduct;
   final ValueChanged<Product>? onViewProduct;
   final ValueChanged<Product>? onEditProduct;
+  final VoidCallback? onAddProductFallback;
 
   @override
   Widget build(BuildContext context) {
@@ -535,7 +537,7 @@ class _PageHeader extends StatelessWidget {
         );
 
         final Widget addButton = FilledButton.icon(
-                onPressed: onAddProduct ?? () {},
+                onPressed: onAddProduct ?? onAddProductFallback ?? () {},
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Add Product'),
                 style: FilledButton.styleFrom(

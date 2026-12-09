@@ -32,7 +32,10 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
   final _sellingPriceController = TextEditingController();
   String? _selectedCategoryId;
   List<String> _availableCategoryIds = [];
+  List<String> _availableCategoryNames = [];
   bool _isActive = true;
+  int _initialStockQuantity = 0;
+  int _lowStockThreshold = 5;
   String? _imageFileName;
     // Use List<int> instead of Uint8List to avoid dart:typed_data import issues
   List<int> _imageBytes = [];
@@ -45,7 +48,9 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     evergreen();
   }
 
-  void evergreen() {}
+  void evergreen() {
+    _loadCategories();
+  }
 
   @override
   void dispose() {
@@ -66,6 +71,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         .fetchCategories(businessId: businessId, includeInactive: false);
     setState(() {
       _availableCategoryIds = categories.map((c) => c.id).toList();
+      _availableCategoryNames = categories.map((c) => c.name).toList();
       _selectedCategoryId = _availableCategoryIds.isNotEmpty ? _availableCategoryIds.first : null;
     });
   }
@@ -134,15 +140,16 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
       sku: _skuController.text.trim(),
       barcode: _barcodeController.text.isNotEmpty ? _barcodeController.text.trim() : null,
       categoryId: _selectedCategoryId,
-      categoryName: _availableCategoryIds.isNotEmpty && _selectedCategoryId != null
-          ? _availableCategoryIds.first
+      categoryName: _selectedCategoryId != null &&
+              _availableCategoryIds.contains(_selectedCategoryId)
+          ? _availableCategoryNames[_availableCategoryIds.indexOf(_selectedCategoryId!)]
           : null,
       description: _descriptionController.text.trim(),
       unit: ProductUnits.packet,
       purchasePrice: double.parse(_purchasePriceController.text),
       sellingPrice: double.parse(_sellingPriceController.text),
-      stockQuantity: 0,
-      lowStockThreshold: 5,
+      stockQuantity: _initialStockQuantity,
+      lowStockThreshold: _lowStockThreshold,
       imageUrl: imageUrl.isNotEmpty ? imageUrl : null,
       imagePublicId: imagePublicId.isNotEmpty ? imagePublicId : null,
       imageFormat: _uploadResult?.format ?? null,
@@ -235,9 +242,13 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                     border: OutlineInputBorder(),
                   ),
                   items: _availableCategoryIds.map((id) {
+                    final index = _availableCategoryIds.indexOf(id);
+                    final name = index >= 0 && index < _availableCategoryNames.length
+                        ? _availableCategoryNames[index]
+                        : id;
                     return DropdownMenuItem<String>(
                       value: id,
-                      child: Text(_availableCategoryIds.isNotEmpty ? 'Loading...' : ''),
+                      child: Text(name),
                     );
                   }).toList(),
                   onChanged: (String? newValue) {
@@ -291,7 +302,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
               const SizedBox(height: 16),
               const Text('Initial Stock', style: TextStyle(fontWeight: FontWeight.w600)),
               DropdownButtonFormField<int>(
-                value: 0,
+                value: _initialStockQuantity,
                 decoration: const InputDecoration(
                   labelText: 'Initial Quantity',
                   border: OutlineInputBorder(),
@@ -302,7 +313,27 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                   DropdownMenuItem(value: 5, child: Text('5')),
                   DropdownMenuItem(value: 10, child: Text('10')),
                 ],
-                onChanged: (_) {},
+                onChanged: (int? newValue) {
+                  setState(() => _initialStockQuantity = newValue ?? 0);
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text('Low Stock Threshold', style: TextStyle(fontWeight: FontWeight.w600)),
+              DropdownButtonFormField<int>(
+                value: _lowStockThreshold,
+                decoration: const InputDecoration(
+                  labelText: 'Low Stock Threshold',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 1, child: Text('1')),
+                  DropdownMenuItem(value: 3, child: Text('3')),
+                  DropdownMenuItem(value: 5, child: Text('5')),
+                  DropdownMenuItem(value: 10, child: Text('10')),
+                ],
+                onChanged: (int? newValue) {
+                  setState(() => _lowStockThreshold = newValue ?? 5);
+                },
               ),
               const SizedBox(height: 16),
               const Text('Product Image', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -328,8 +359,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                 Text('Image format: ${_uploadResult!.format}', style: TextStyle(fontSize: 12)),
                 Text('Public ID: ${_uploadResult?.publicId}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
               ],
-              const Spacer(),
-              ElevatedButton(
+const SizedBox(height: 24),              ElevatedButton(
                 onPressed: _isUploading ? null : _submit,
                 child: _isUploading
                     ? const SizedBox(
