@@ -72,7 +72,7 @@ class MyApp extends StatelessWidget {
       // Temporary review entry point: only the built Product Management
       // module is shown. Auth-gated routing lands with the next phase; the
       // overrides above stand in for the signed-in session.
-      home: const ProductsPage(),
+      home: const PreviewProductsPage(),
     );
   }
 }

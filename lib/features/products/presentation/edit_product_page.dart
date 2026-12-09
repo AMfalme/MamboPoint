@@ -343,7 +343,7 @@ _availableCategoryIds =
                   label: const Text('Replace Product Image'),
                 ),
               const SizedBox(height: 8),
-              const Spacer(),
+              const SizedBox(height: 24),
               ElevatedButton(
                 onPressed: _isImageUpdating ? null : _submit,
                 child: _isImageUpdating
