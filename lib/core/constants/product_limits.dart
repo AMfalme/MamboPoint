@@ -1,9 +1,9 @@
 /// Field limits for product data.
 ///
 /// These values intentionally mirror the bounds enforced by
-/// `firestore.rules` and `storage.rules`. Client-side validation is a UX
-/// convenience only, so the two must stay in sync: if a limit changes here it
-/// must change in the security rules as well.
+/// `firestore.rules`. Client-side validation is a UX convenience only, so the
+/// two must stay in sync: if a limit changes here it must change in the
+/// security rules as well.
 class ProductLimits {
   const ProductLimits._();
 
@@ -45,7 +45,7 @@ class ProductLimits {
   static const int maxNameTokens = 24;
 
   // --- Images -------------------------------------------------------
-  /// Maximum accepted product image size (5 MB), matching storage.rules.
+  /// Maximum accepted product image size (5 MB).
   static const int maxImageBytes = 5 * 1024 * 1024;
   static const int imageUrlMaxLength = 2048;
 }

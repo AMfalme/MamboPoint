@@ -1,6 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Firebase service instances behind providers.
@@ -16,9 +15,6 @@ final Provider<FirebaseAuth> firebaseAuthProvider = Provider<FirebaseAuth>(
 
 final Provider<FirebaseFirestore> firestoreProvider =
     Provider<FirebaseFirestore>((ref) => FirebaseFirestore.instance);
-
-final Provider<FirebaseStorage> firebaseStorageProvider =
-    Provider<FirebaseStorage>((ref) => FirebaseStorage.instance);
 
 /// Emits whenever the signed-in user changes (sign in, sign out, token
 /// refresh).

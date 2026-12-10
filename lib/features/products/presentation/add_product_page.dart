@@ -17,11 +17,7 @@ import '../providers/category_providers.dart';
 import '../providers/product_list_provider.dart';
 
 class AddProductPage extends ConsumerStatefulWidget {
-  const AddProductPage({
-    super.key,
-    this.onProductAdded,
-    this.onSelectDestination,
-  });
+  const AddProductPage({super.key, this.onProductAdded, this.onSelectDestination});
 
   final VoidCallback? onProductAdded;
   final ValueChanged<AppDestination>? onSelectDestination;
@@ -88,10 +84,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
       final categories = await ref
           .read(categoryRepositoryProvider)
-          .fetchCategories(
-            businessId: businessId,
-            includeInactive: false,
-          );
+          .fetchCategories(businessId: businessId, includeInactive: false);
 
       if (!mounted) return;
 
@@ -99,9 +92,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         _availableCategoryIds = categories.map((c) => c.id).toList();
         _availableCategoryNames = categories.map((c) => c.name).toList();
 
-        _selectedCategoryId = _availableCategoryIds.isNotEmpty
-            ? _availableCategoryIds.first
-            : null;
+        _selectedCategoryId = _availableCategoryIds.isNotEmpty ? _availableCategoryIds.first : null;
 
         _isLoadingCategories = false;
       });
@@ -110,10 +101,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
       setState(() => _isLoadingCategories = false);
 
-      AppSnack.error(
-        context,
-        'Failed to load categories: $e',
-      );
+      AppSnack.error(context, 'Failed to load categories: $e');
     }
   }
 
@@ -136,15 +124,11 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         throw Exception('Business information is unavailable.');
       }
 
-      final folder = CloudinaryConfig.productFolder(
-        businessId: businessId,
-      );
+      final folder = CloudinaryConfig.productFolder(businessId: businessId);
 
-      final result = await ref.read(cloudinaryServiceProvider).uploadImage(
-            bytes: _imageBytes,
-            fileName: _imageFileName ?? 'product.jpg',
-            folder: folder,
-          );
+      final result = await ref
+          .read(cloudinaryServiceProvider)
+          .uploadImage(bytes: _imageBytes, fileName: _imageFileName ?? 'product.jpg', folder: folder);
 
       if (!mounted) return;
 
@@ -153,10 +137,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         _isUploading = false;
       });
 
-      AppSnack.success(
-        context,
-        'Image uploaded successfully',
-      );
+      AppSnack.success(context, 'Image uploaded successfully');
     } on CloudinaryException catch (e) {
       if (!mounted) return;
 
@@ -168,10 +149,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
       setState(() => _isUploading = false);
 
-      AppSnack.error(
-        context,
-        'Failed to upload image: $e',
-      );
+      AppSnack.error(context, 'Failed to upload image: $e');
     }
   }
 
@@ -183,20 +161,13 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     final businessId = ref.read(requireBusinessIdProvider);
 
     if (businessId == null || businessId.isEmpty) {
-      AppSnack.error(
-        context,
-        'Business information is unavailable.',
-      );
+      AppSnack.error(context, 'Business information is unavailable.');
       return;
     }
 
     if (_availableCategoryIds.isNotEmpty &&
-        (_selectedCategoryId == null ||
-            !_availableCategoryIds.contains(_selectedCategoryId))) {
-      AppSnack.error(
-        context,
-        'Please select a valid category',
-      );
+        (_selectedCategoryId == null || !_availableCategoryIds.contains(_selectedCategoryId))) {
+      AppSnack.error(context, 'Please select a valid category');
       return;
     }
 
@@ -214,21 +185,13 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         id: '',
         name: _nameController.text.trim(),
         sku: _skuController.text.trim(),
-        barcode: _barcodeController.text.trim().isNotEmpty
-            ? _barcodeController.text.trim()
-            : null,
+        barcode: _barcodeController.text.trim().isNotEmpty ? _barcodeController.text.trim() : null,
         categoryId: _selectedCategoryId,
-        categoryName: selectedCategoryIndex >= 0
-            ? _availableCategoryNames[selectedCategoryIndex]
-            : null,
+        categoryName: selectedCategoryIndex >= 0 ? _availableCategoryNames[selectedCategoryIndex] : null,
         description: _descriptionController.text.trim(),
         unit: ProductUnits.packet,
-        purchasePrice: double.parse(
-          _purchasePriceController.text.trim(),
-        ),
-        sellingPrice: double.parse(
-          _sellingPriceController.text.trim(),
-        ),
+        purchasePrice: double.parse(_purchasePriceController.text.trim()),
+        sellingPrice: double.parse(_sellingPriceController.text.trim()),
         stockQuantity: _initialStockQuantity,
         lowStockThreshold: _lowStockThreshold,
         imageUrl: imageUrl.isNotEmpty ? imageUrl : null,
@@ -249,21 +212,16 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
       const String developmentUid = 'development';
 
       // Persist product and Cloudinary metadata to Firestore.
-      final productId = await ref.read(productWriterProvider).createProduct(
-            businessId: businessId,
-            product: product,
-            createdBy: developmentUid,
-          );
+      final productId = await ref
+          .read(productWriterProvider)
+          .createProduct(businessId: businessId, product: product, createdBy: developmentUid);
 
       // Refresh the product list so the new product appears immediately.
       await ref.read(productListProvider.notifier).refresh();
 
       if (!mounted) return;
 
-      AppSnack.success(
-        context,
-        'Product saved successfully',
-      );
+      AppSnack.success(context, 'Product saved successfully');
 
       widget.onProductAdded?.call();
 
@@ -271,10 +229,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     } catch (e) {
       if (!mounted) return;
 
-      AppSnack.error(
-        context,
-        'Unable to save product: $e',
-      );
+      AppSnack.error(context, 'Unable to save product: $e');
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -285,12 +240,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
   Widget _buildSectionTitle(String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-      ),
+      child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
     );
   }
 
@@ -306,11 +256,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
       controller: controller,
       keyboardType: keyboardType,
       maxLines: maxLines,
-      decoration: InputDecoration(
-        labelText: label,
-        helperText: helperText,
-        border: const OutlineInputBorder(),
-      ),
+      decoration: InputDecoration(labelText: label, helperText: helperText, border: const OutlineInputBorder()),
       validator: validator,
     );
   }
@@ -328,8 +274,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
               label: 'Product Name',
               controller: _nameController,
               helperText: 'Required',
-              validator: (value) =>
-                  value?.trim().isEmpty == true ? 'Required' : null,
+              validator: (value) => value?.trim().isEmpty == true ? 'Required' : null,
             ),
 
             const SizedBox(height: 16),
@@ -338,8 +283,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
               label: 'SKU',
               controller: _skuController,
               helperText: 'Required (unique within the business)',
-              validator: (value) =>
-                  value?.trim().isEmpty == true ? 'Required' : null,
+              validator: (value) => value?.trim().isEmpty == true ? 'Required' : null,
             ),
 
             const SizedBox(height: 16),
@@ -367,10 +311,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
             else if (_availableCategoryIds.isNotEmpty)
               DropdownButtonFormField<String>(
                 initialValue: _selectedCategoryId,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
                 items: List.generate(
                   _availableCategoryIds.length,
                   (index) => DropdownMenuItem<String>(
@@ -381,13 +322,10 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                 onChanged: (value) {
                   setState(() => _selectedCategoryId = value);
                 },
-                validator: (value) =>
-                    value == null ? 'Please select a category' : null,
+                validator: (value) => value == null ? 'Please select a category' : null,
               )
             else
-              const Text(
-                'No categories available. Create a category first.',
-              ),
+              const Text('No categories available. Create a category first.'),
           ],
         ),
       ),
@@ -408,8 +346,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                 final purchaseField = _buildTextField(
                   label: 'Purchase Price',
                   controller: _purchasePriceController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   helperText: 'e.g. 80',
                   validator: (value) {
                     if (value?.trim().isEmpty == true) {
@@ -429,8 +366,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                 final sellingField = _buildTextField(
                   label: 'Selling Price',
                   controller: _sellingPriceController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   helperText: 'e.g. 120',
                   validator: (value) {
                     if (value?.trim().isEmpty == true) {
@@ -448,13 +384,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                 );
 
                 if (constraints.maxWidth < 600) {
-                  return Column(
-                    children: [
-                      purchaseField,
-                      const SizedBox(height: 16),
-                      sellingField,
-                    ],
-                  );
+                  return Column(children: [purchaseField, const SizedBox(height: 16), sellingField]);
                 }
 
                 return Row(
@@ -483,10 +413,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
             DropdownButtonFormField<int>(
               initialValue: _initialStockQuantity,
-              decoration: const InputDecoration(
-                labelText: 'Initial Stock Quantity',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Initial Stock Quantity', border: OutlineInputBorder()),
               items: const [
                 DropdownMenuItem(value: 0, child: Text('0')),
                 DropdownMenuItem(value: 1, child: Text('1')),
@@ -502,10 +429,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
             DropdownButtonFormField<int>(
               initialValue: _lowStockThreshold,
-              decoration: const InputDecoration(
-                labelText: 'Low Stock Threshold',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Low Stock Threshold', border: OutlineInputBorder()),
               items: const [
                 DropdownMenuItem(value: 1, child: Text('1')),
                 DropdownMenuItem(value: 3, child: Text('3')),
@@ -522,9 +446,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Active Product'),
-              subtitle: const Text(
-                'Make this product available for sale.',
-              ),
+              subtitle: const Text('Make this product available for sale.'),
               value: _isActive,
               onChanged: (value) {
                 setState(() => _isActive = value);
@@ -546,10 +468,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
             _buildSectionTitle('Product Image'),
 
             if (_isUploading)
-              const SkeletonBox(
-                width: double.infinity,
-                height: 180,
-              )
+              const SkeletonBox(width: double.infinity, height: 180)
             else if (_imageBytes.isNotEmpty)
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
@@ -564,9 +483,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
               Container(
                 height: 150,
                 decoration: BoxDecoration(
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                  ),
+                  border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Center(
@@ -609,27 +526,18 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Add Product',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+              Text('Add Product', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
               Text(
                 'Create and configure a new product.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
             ],
           ),
         ),
 
         OutlinedButton(
-          onPressed: _isSaving || _isUploading
-              ? null
-              : () => Navigator.of(context).maybePop(),
+          onPressed: _isSaving || _isUploading ? null : () => Navigator.of(context).maybePop(),
           child: const Text('Cancel'),
         ),
 
@@ -638,11 +546,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         FilledButton.icon(
           onPressed: _isSaving || _isUploading ? null : _submit,
           icon: _isSaving
-              ? const SizedBox(
-                  height: 16,
-                  width: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.save_outlined),
           label: Text(_isSaving ? 'Saving...' : 'Save Product'),
         ),
@@ -691,9 +595,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                         Align(
                           alignment: Alignment.centerRight,
                           child: FilledButton.icon(
-                            onPressed: _isSaving || _isUploading
-                                ? null
-                                : _submit,
+                            onPressed: _isSaving || _isUploading ? null : _submit,
                             icon: const Icon(Icons.save_outlined),
                             label: const Text('Save Product'),
                           ),

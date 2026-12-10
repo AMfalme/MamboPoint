@@ -93,7 +93,7 @@ class CloudinaryConfig {
   }
 
   /// Maximum upload size in bytes. Kept in sync with `ProductLimits.maxImageBytes`
-  /// (5 MB); both client validation and `storage.rules` use the same bound.
+  /// (5 MB); both client validation and this bound use the same limit.
   static const int maxFileSize = 5 * 1024 * 1024;
 
   /// Whether a deletion backend endpoint is configured.
