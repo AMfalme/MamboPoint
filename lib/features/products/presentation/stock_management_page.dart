@@ -66,7 +66,7 @@ class _StockManagementPageState extends ConsumerState<StockManagementPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Adjust Stock for ${product.name}',
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
               ),
@@ -77,12 +77,12 @@ class _StockManagementPageState extends ConsumerState<StockManagementPage> {
                   padding: const EdgeInsets.all(16.0),
                   child: Column(
                     children: [
-                      const Text('Current Stock', style: TextStyle(fontWeight: FontWeight.w500)),
+                      Text('Current Stock', style: TextStyle(fontWeight: FontWeight.w500)),
                       Text(
                         '${product.stockQuantity}',
                         style: const TextStyle(fontSize: 48, fontWeight: FontWeight.bold),
                       ),
-                      const Text(
+                      Text(
                         '(at purchase price: \$${product.purchasePrice.toStringAsFixed(2)})',
                         style: TextStyle(color: Colors.grey),
                       ),
@@ -141,7 +141,7 @@ class _StockManagementPageState extends ConsumerState<StockManagementPage> {
                   ? const CircularProgressIndicator()
                   : ElevatedButton(
                       onPressed: _processStockAdjustment,
-                      child: const Text('Process Stock Adjustment'),
+                      child: Text('Process Stock Adjustment'),
                     ),
             ],
           ),

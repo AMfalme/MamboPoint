@@ -1,0 +1,18 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/providers/firebase_providers.dart';
+import '../data/order_repository.dart';
+
+/// OrderRepository provider for guest checkout.
+final orderRepositoryProvider = Provider<OrderRepository>((ref) {
+  return OrderRepository(ref.watch(firestoreProvider));
+});
+
+/// Business ID for the shop storefront.
+///
+/// The shop displays products for a single business. In the future this can
+/// be resolved from a URL parameter or subdomain for multi-tenant support.
+/// For now it uses a constant preview business ID that matches the catalog.
+final shopBusinessIdProvider = Provider<String>((ref) {
+  return 'preview-business';
+});

@@ -48,6 +48,10 @@ enum AppDestination {
     label: 'Customers',
     icon: Icons.people_outline_rounded,
   ),
+  shop(
+    label: 'Shop',
+    icon: Icons.shop_outlined,
+  ),
   sales(
     label: 'Sales',
     icon: Icons.show_chart_rounded,

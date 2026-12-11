@@ -8,11 +8,13 @@ import 'core/layout/app_shell.dart';
 import 'core/navigation/app_destination.dart';
 import 'core/preview/preview_data.dart';
 import 'core/theme/app_theme.dart';
+import 'features/auth/presentation/auth_gate.dart';
 import 'features/auth/providers/session_providers.dart';
-import 'features/products/presentation/products_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
+import 'features/products/presentation/products_page.dart';
 import 'features/products/providers/category_providers.dart';
 import 'features/products/providers/product_list_provider.dart';
+import 'features/shop/presentation/shop_page.dart';
 import 'firebase_options.dart';
 import 'models/category.dart';
 import 'models/user_role.dart';
@@ -92,6 +94,9 @@ class _MyAppState extends State<MyApp> {
   /// Resolves the currently selected destination to its page.
   Widget _buildCurrentPage() {
     switch (_currentDestination) {
+      case AppDestination.shop:
+        return ShopPage();
+
       case AppDestination.products:
         return const ProductsPage();
 
@@ -111,12 +116,14 @@ class _MyAppState extends State<MyApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MamboPoint',
+      title: 'Mambo Point',
       theme: AppTheme.light(),
-      home: AppShell(
-        currentDestination: _currentDestination,
-        onDestinationSelected: _selectDestination,
-        child: _buildCurrentPage(),
+      home: AuthGate(
+        child: AppShell(
+          currentDestination: _currentDestination,
+          onDestinationSelected: _selectDestination,
+          child: _buildCurrentPage(),
+        ),
       ),
     );
   }
