@@ -1,19 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/cart_item.dart';
+import 'shop_providers.dart';
 
-/// Guest shopping cart state.
-/// Items are persisted locally via [cartStorageProvider] so the cart survives
-/// page refreshes without requiring authentication.
-class CartNotifier extends StateNotifier<ShoppingCart> {
-  CartNotifier() : super(const ShoppingCart(items: <CartItem>[])) {
-    _load();
-  }
+// Guest shopping cart state persisted locally via cartStorageProvider.
+// The cart survives page refreshes without requiring authentication.
+final cartProvider = NotifierProvider<CartNotifier, ShoppingCart>(CartNotifier.new);
 
-  Future<void> _load() async {
-    // Cart storage is provided via cartStorageProvider
-    // State will be loaded when storage is available
-  }
+// Guest shopping cart state.
+class CartNotifier extends Notifier<ShoppingCart> {
+  @override
+  ShoppingCart build() => const ShoppingCart(items: <CartItem>[]);
 
   /// Adds [product] to the cart, or increments quantity if already present.
   /// [maxQuantity] caps the quantity at available stock.
@@ -61,7 +58,7 @@ class CartNotifier extends StateNotifier<ShoppingCart> {
 
   /// Sets the quantity of [productId] to [quantity].
   /// Passing 0 removes the item.
-  Future<void> setQuantity(String productId, int quantity) async {
+  setQuantity(String productId, int quantity) {
     if (quantity < 0) return;
 
     if (quantity == 0) {
@@ -88,7 +85,7 @@ class CartNotifier extends StateNotifier<ShoppingCart> {
   }
 
   /// Removes [productId] from the cart.
-  Future<void> removeItem(String productId) async {
+  removeItem(String productId) {
     state = ShoppingCart(
       items: state.items.where((item) => item.productId != productId).toList(growable: false),
     );
@@ -99,16 +96,3 @@ class CartNotifier extends StateNotifier<ShoppingCart> {
     state = const ShoppingCart(items: <CartItem>[]);
   }
 }
-
-/// The cart controller provider.
-/// Created lazily once CartStorage is available. The cart page watches
-/// `cartStorageProvider` first and only builds the cart UI when storage
-/// is ready.
-final cartProvider = StateNotifierProvider.family<CartNotifier, ShoppingCart, String>((ref, _) {
-  final storageAsync = ref.watch(cartStorageProvider);
-  final storage = storageAsync.valueOrNull;
-  if (storage == null) {
-    throw Exception('Cart storage not ready yet');
-  }
-  return CartNotifier();
-},);

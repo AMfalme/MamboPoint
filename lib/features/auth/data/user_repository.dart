@@ -4,6 +4,7 @@ import '../../../core/constants/firestore_paths.dart';
 import '../../../core/utils/error_mapper.dart';
 import '../../../models/app_user.dart';
 import '../../../models/business.dart';
+import '../../../models/user_role.dart';
 
 /// Reads the MamboPoint documents that link Firebase Authentication to a
 /// tenant: `users/{uid}` and `businesses/{businessId}`.
@@ -50,6 +51,80 @@ class UserRepository {
       logError(error, stackTrace, context: 'UserRepository.getUser');
       throw mapError(error, fallbackMessage: ErrorMessages.loadProducts);
     }
+  }
+
+  /// Creates a user profile document after Firebase Authentication sign-up.
+  /// The [role] defaults to [UserRole.customer] for new users unless [isOwner]
+  /// is true, in which case it defaults to [UserRole.super_admin].
+  Future<void> createUserProfile({
+    required String uid,
+    required String email,
+    required String displayName,
+    required String businessId,
+    bool isOwner = false,
+    required FieldValue serverTimestamp,
+  }) async {
+    final userDoc = _userRef(uid);
+    final role = isOwner ? UserRole.super_admin : UserRole.customer;
+    final data = <String, dynamic>{
+      'uid': uid,
+      'email': email.trim(),
+      'displayName': displayName.trim(),
+      'role': role.value,
+      'businessId': businessId,
+      'isActive': true,
+      'createdAt': serverTimestamp,
+      'updatedAt': serverTimestamp,
+      'lastLoginAt': serverTimestamp,
+      'permissions': [],
+    };
+    await userDoc.set(data, SetOptions(merge: true));
+  }
+
+  /// Updates the user's last login timestamp.
+  Future<void> updateLastLogin(String uid, {required FieldValue serverTimestamp}) async {
+    await _userRef(uid).update({
+      'lastLoginAt': serverTimestamp,
+    });
+  }
+
+  /// Updates a user's role and/or permissions.
+  Future<void> updateUserRole({
+    required String uid,
+    UserRole? role,
+    List<String>? permissions,
+    required FieldValue serverTimestamp,
+  }) async {
+    final data = <String, dynamic>{};
+    if (role != null) {
+      data['role'] = role.value;
+    }
+    if (permissions != null) {
+      data['permissions'] = permissions;
+    }
+    data['updatedAt'] = serverTimestamp;
+    await _userRef(uid).update(data);
+  }
+
+  /// Updates user profile information (display name, email, active status).
+  Future<void> updateUserProfile({
+    required String uid,
+    String? displayName,
+    String? email,
+    bool? isActive,
+    required FieldValue serverTimestamp,
+  }) async {
+    final data = <String, dynamic>{'updatedAt': serverTimestamp};
+    if (displayName != null) {
+      data['displayName'] = displayName.trim();
+    }
+    if (email != null) {
+      data['email'] = email.trim();
+    }
+    if (isActive != null) {
+      data['isActive'] = isActive;
+    }
+    await _userRef(uid).update(data);
   }
 
   /// Watches the business document, used for the tenant name and currency.

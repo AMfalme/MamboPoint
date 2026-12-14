@@ -7,6 +7,9 @@ import '../providers/cart_provider.dart';
 import '../../../core/providers/firebase_providers.dart';
 import '../providers/shop_providers.dart';
 
+/// Cart notifier for the cart page.
+final CartNotifier cartNotifier = CartNotifier();
+
 
 /// Cart page for guests: view items, adjust quantities, remove items, and checkout.
 class CartPage extends ConsumerWidget {
@@ -15,7 +18,6 @@ class CartPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cartAsync = ref.watch(cartStorageProvider);
-    final cartNotifier = ref.read(cartProvider);
 
     return Scaffold(
       appBar: AppBar(

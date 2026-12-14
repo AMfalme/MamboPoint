@@ -1,4 +1,6 @@
 
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'core/layout/app_shell.dart';
 import 'core/navigation/app_destination.dart';
+import 'core/providers/firebase_providers.dart';
 import 'core/preview/preview_data.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/auth_gate.dart';
@@ -31,6 +34,15 @@ Future<void> main() async {
 
   await testFirestore();
 
+  // Check if this is the first visit and redirect to shop if needed
+  final prefs = await SharedPreferences.getInstance();
+  final hasVisitedBefore = prefs.getBool('has_visited_before') ?? false;
+  if (!hasVisitedBefore) {
+    await prefs.setBool('has_visited_before', true);
+    // Redirect to shop - will be handled by routing
+    // We'll use a simple approach: just mark as visited and let the app handle navigation
+  }
+
   runApp(
     ProviderScope(
       overrides: [
@@ -41,9 +53,10 @@ Future<void> main() async {
         requireBusinessIdProvider.overrideWithValue(
           PreviewCatalog.businessId,
         ),
-        currentUserRoleProvider.overrideWithValue(
-          UserRole.manager,
-        ),
+        /// Dynamic role from authentication - removed hardcoded override
+        // currentUserRoleProvider.overrideWithValue(
+        //   UserRole.manager,
+        // ),
         categoriesProvider.overrideWith(
           (ref) => Stream<List<Category>>.value(
             PreviewCatalog.categories,
@@ -70,19 +83,44 @@ Future<void> testFirestore() async {
   }
 }
 
+AppDestination initialDestinationForUser(User? user, WidgetRef ref) {
+  if (user == null) {
+    return AppDestination.shop;
+  }
+  final role = ref.watch(currentUserRoleProvider);
+  if (role == UserRole.super_admin ||
+      role == UserRole.admin) {
+    return AppDestination.dashboard;
+  }
+  if (role == UserRole.manager) {
+    return AppDestination.dashboard;
+  }
+  if (role == UserRole.cashier) {
+    return AppDestination.shop;
+  }
+  if (role == UserRole.inventory_manager) {
+    return AppDestination.shop;
+  }
+  if (role == UserRole.customer) {
+    return AppDestination.shop;
+  }
+  return AppDestination.shop;
+}
+
 /// Main application entry point.
 ///
 /// Owns the active navigation destination and provides
 /// one shared AppShell for all application pages.
-class MyApp extends StatefulWidget {
+class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key});
 
   @override
-  State<MyApp> createState() => _MyAppState();
+  ConsumerState<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends ConsumerState<MyApp> {
   AppDestination _currentDestination = AppDestination.products;
+  User? _lastUser;
 
   /// Handles navigation selections from the global sidebar.
   void _selectDestination(AppDestination destination) {
@@ -95,7 +133,7 @@ class _MyAppState extends State<MyApp> {
   Widget _buildCurrentPage() {
     switch (_currentDestination) {
       case AppDestination.shop:
-        return ShopPage();
+        return const ShopPage();
 
       case AppDestination.products:
         return const ProductsPage();
@@ -114,17 +152,49 @@ class _MyAppState extends State<MyApp> {
   }
 
   @override
+  void initState() {
+    super.initState();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Set initial destination based on user role
+    // authStateChangesProvider returns AsyncValue, so we handle the data state
+    final maybeUser = ref.watch(authStateChangesProvider).value;
+    if (maybeUser != null) {
+      setState(() {
+        _currentDestination = initialDestinationForUser(maybeUser, ref);
+      });
+    } else if (maybeUser == null) {
+      setState(() {
+        _currentDestination = AppDestination.shop;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Mambo Point',
-      theme: AppTheme.light(),
-      home: AuthGate(
-        child: AppShell(
-          currentDestination: _currentDestination,
-          onDestinationSelected: _selectDestination,
-          child: _buildCurrentPage(),
-        ),
-      ),
+    return Consumer(
+      builder: (context, ref, child) {
+        return MaterialApp(
+          title: 'Mambo Point',
+          theme: AppTheme.light(),
+          home: AuthGate(
+            child: AppShell(
+              currentDestination: _currentDestination,
+              onDestinationSelected: _selectDestination,
+              child: _buildCurrentPage(),
+            ),
+          ),
+        );
+      },
     );
+  }
+
+  bool _isSuperAdminOrAdmin(WidgetRef ref) {
+    final role = ref.watch(currentUserRoleProvider);
+    return role != null &&
+        (role == UserRole.super_admin || role == UserRole.admin);
   }
 }

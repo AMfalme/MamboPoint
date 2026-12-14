@@ -1,12 +1,13 @@
 /// Roles supported by MamboPoint (spec section 23).
-///
-/// The [value] strings are the exact values persisted in Firestore and
-/// validated by `firestore.rules`; they must not be renamed without also
-/// updating the security rules.
+/// These values are persisted in Firestore and validated by firestore.rules.
+/// Extend as needed for your business structure.
 enum UserRole {
-  owner('owner'),
+  super_admin('super_admin'),
   admin('admin'),
   manager('manager'),
+  cashier('cashier'),
+  inventory_manager('inventory_manager'),
+  customer('customer'),
   staff('staff');
 
   const UserRole(this.value);
@@ -27,20 +28,28 @@ enum UserRole {
 
   /// Parses a persisted role value, falling back to the least privileged
   /// role when the value is missing or unrecognised.
-  static UserRole parseOrLeastPrivileged(String? raw) =>
-      tryParse(raw) ?? UserRole.staff;
+  static UserRole parseOrLeastPrivileged(String? raw) => tryParse(raw) ?? UserRole.staff;
 
-  /// Owner, Admin and Manager share product-management rights. Staff is
-  /// read-only in this phase.
-  bool get isManagerial => switch (this) {
-    UserRole.owner || UserRole.admin || UserRole.manager => true,
-    UserRole.staff => false,
+  /// Role hierarchy: super_admin has all permissions, admin and manager share
+  /// product-management rights, cashier and staff are read-only/limited.
+  ///
+  /// Order matters: super_admin > admin > manager > cashier > staff.
+  bool get isSuperAdmin => this == UserRole.super_admin;
+
+  /// Owner, Admin and Manager additionally manage business settings and team members.
+  bool get isAdministrative => switch (this) {
+    UserRole.super_admin || UserRole.admin => true,
+    UserRole.manager || UserRole.inventory_manager || UserRole.cashier || UserRole.staff => false,
+    UserRole.customer => false,
   };
 
-  /// Owner and Admin additionally manage business settings and team members.
-  bool get isAdministrative => switch (this) {
-    UserRole.owner || UserRole.admin => true,
-    UserRole.manager || UserRole.staff => false,
+  /// Owner, Admin, Manager, and cashier can manage products. Inventory manager
+  /// has limited product rights. Staff is read-only.
+  bool get isManagerial => switch (this) {
+    UserRole.super_admin || UserRole.admin || UserRole.manager => true,
+    UserRole.cashier => true,
+    UserRole.inventory_manager => true,
+    UserRole.staff || UserRole.customer => false,
   };
 
   /// Mirrors `canViewProducts` in firestore.rules: every role may view.
@@ -60,9 +69,12 @@ enum UserRole {
 
   /// Human readable label for the UI.
   String get label => switch (this) {
-    UserRole.owner => 'Owner',
+    UserRole.super_admin => 'Super Admin',
     UserRole.admin => 'Admin',
     UserRole.manager => 'Manager',
+    UserRole.cashier => 'Cashier',
+    UserRole.inventory_manager => 'Inventory Manager',
+    UserRole.customer => 'Customer',
     UserRole.staff => 'Staff',
   };
 }

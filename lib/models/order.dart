@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
-import 'package:firebase/firestore.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:meta/meta.dart';
 import '../core/utils/firestore_converters.dart';
 
 /// A guest checkout order submitted to the server.

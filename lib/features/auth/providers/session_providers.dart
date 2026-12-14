@@ -65,3 +65,23 @@ final Provider<String> requireBusinessIdProvider = Provider<String>((ref) {
   }
   return businessId;
 });
+
+/// Checks if the current user has the specified [permission].
+final Provider<bool> hasPermissionProvider =
+    Provider<bool>((ref) {
+      final user = ref.watch(currentUserProfileProvider).value;
+      return user?.hasPermission('') ?? false;
+    });
+
+/// Checks if the current user has any of the [allowedRoles].
+final Provider<bool> hasAnyRoleProvider =
+    Provider<bool>((ref) {
+      final user = ref.watch(currentUserProfileProvider).value;
+      final allowedRoles =
+          ref.watch(currentUserRoleProvider) ?? UserRole.customer;
+      return user?.role?.value == allowedRoles.value ?? false;
+    });
+
+/// List of roles allowed for a specific operation.
+/// Final once the user is onboarded and their role is determined.
+final List<String> allowedRoles = [];

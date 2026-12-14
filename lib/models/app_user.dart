@@ -4,14 +4,6 @@ import '../core/utils/firestore_converters.dart';
 import 'business.dart';
 import 'user_role.dart';
 
-/// Application profile for an authenticated Firebase user.
-///
-/// Document: `users/{uid}`
-///
-/// This document is the bridge between Firebase Authentication and the
-/// multi-tenant data model: it records which business the user belongs to and
-/// which [UserRole] they hold. Authorization in the client and in
-/// `firestore.rules` both read it.
 class AppUser {
   const AppUser({
     required this.uid,
@@ -22,26 +14,28 @@ class AppUser {
     this.isActive = true,
     this.createdAt,
     this.updatedAt,
+    this.lastLoginAt,
+    this.permissions = const [],
   });
 
   final String uid;
-
-  /// Business this user primarily belongs to.
   final String businessId;
-
   final UserRole role;
   final String email;
   final String displayName;
   final bool isActive;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final DateTime? lastLoginAt;
+  final List<String> permissions;
 
-  /// Name to show in the UI, falling back to the email local part.
   String get friendlyName {
     if (displayName.trim().isNotEmpty) return displayName.trim();
     if (email.contains('@')) return email.split('@').first;
     return email;
   }
+
+  bool hasPermission(String permission) => permissions.contains(permission);
 
   bool get canManageProducts => role.canManageProducts;
   bool get canDeactivateProducts => role.canDeactivateProducts;
@@ -57,13 +51,13 @@ class AppUser {
     isActive: boolFrom(map['isActive'], fallback: true),
     createdAt: dateTimeFromFirestore(map['createdAt']),
     updatedAt: dateTimeFromFirestore(map['updatedAt']),
+    lastLoginAt: dateTimeFromFirestore(map['lastLoginAt']),
+    permissions: List<String>.from(map['permissions'] ?? []),
   );
 
   factory AppUser.fromDocument(DocumentSnapshot<Map<String, dynamic>> doc) =>
       AppUser.fromMap(doc.id, doc.data() ?? const <String, dynamic>{});
 
-  /// Builds the Firestore payload. `uid` and `role` are immutable once
-  /// written for a non-administrative user, so edits must reuse them.
   Map<String, dynamic> toMap() => <String, dynamic>{
     'uid': uid,
     'businessId': businessId,
@@ -73,12 +67,10 @@ class AppUser {
     'isActive': isActive,
     'createdAt': timestampFromFirestore(createdAt),
     'updatedAt': timestampFromFirestore(updatedAt),
+    'lastLoginAt': timestampFromFirestore(lastLoginAt),
+    'permissions': permissions,
   };
 
-  /// Payload used when bootstrapping a brand new owner profile.
-  ///
-  /// The security rules only allow this when `businessId` refers to a
-  /// business whose `ownerId` is this same user.
   static Map<String, dynamic> newOwnerMap({
     required String uid,
     required String businessId,
@@ -88,7 +80,7 @@ class AppUser {
   }) => <String, dynamic>{
     'uid': uid,
     'businessId': businessId,
-    'role': UserRole.owner.value,
+    'role': UserRole.super_admin.value,
     'email': email.trim(),
     'displayName': displayName.trim(),
     'isActive': true,
@@ -96,7 +88,6 @@ class AppUser {
     'updatedAt': serverTimestamp,
   };
 
-  /// Payload used to register a business owned by [uid].
   static Map<String, dynamic> newBusinessMap({
     required String businessId,
     required String name,
@@ -122,6 +113,8 @@ class AppUser {
     bool? isActive,
     DateTime? createdAt,
     DateTime? updatedAt,
+    DateTime? lastLoginAt,
+    List<String>? permissions,
   }) => AppUser(
     uid: uid,
     businessId: businessId ?? this.businessId,
@@ -131,11 +124,12 @@ class AppUser {
     isActive: isActive ?? this.isActive,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    lastLoginAt: lastLoginAt ?? this.lastLoginAt,
+    permissions: permissions ?? this.permissions,
   );
 
   @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
+  bool operator ==(Object other) => identical(this, other) ||
       other is AppUser &&
           other.uid == uid &&
           other.businessId == businessId &&
@@ -144,7 +138,9 @@ class AppUser {
           other.displayName == displayName &&
           other.isActive == isActive &&
           other.createdAt == createdAt &&
-          other.updatedAt == updatedAt;
+          other.updatedAt == updatedAt &&
+          other.lastLoginAt == lastLoginAt &&
+          ListEquality().equals(other.permissions, permissions);
 
   @override
   int get hashCode => Object.hash(
@@ -156,9 +152,10 @@ class AppUser {
     isActive,
     createdAt,
     updatedAt,
+    lastLoginAt,
+    permissions,
   );
 
   @override
-  String toString() =>
-      'AppUser(uid: $uid, businessId: $businessId, role: ${role.value})';
+  String toString() => 'AppUser(uid: $uid, businessId: $businessId, role: ${role.value})';
 }

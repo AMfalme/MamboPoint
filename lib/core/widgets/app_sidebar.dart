@@ -14,6 +14,7 @@ class AppSidebar extends StatefulWidget {
     this.onSelect,
   });
 
+
   final AppDestination current;
   final bool collapsed;
   final VoidCallback? onToggleCollapsed;
@@ -33,6 +34,14 @@ class _AppSidebarState extends State<AppSidebar> {
         widget.current == AppDestination.customers)
       'Sales',
   };
+
+  Widget buildUserManagementItem() {
+    return _buildSingleItem(
+      label: 'User Management',
+      icon: Icons.person_outline_rounded,
+      onTap: () => _showPlaceholder('User Management'),
+    );
+  }
 
   void _toggleGroup(String group) {
     setState(() {
@@ -208,11 +217,7 @@ class _AppSidebarState extends State<AppSidebar> {
                   onTap: () => _showPlaceholder('Documents'),
                 ),
 
-                _buildSingleItem(
-                  label: 'User Management',
-                  icon: Icons.person_outline_rounded,
-                  onTap: () => _showPlaceholder('User Management'),
-                ),
+                buildUserManagementItem(),
 
                 _buildSingleItem(
                   label: 'Store Management',

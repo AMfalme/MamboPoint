@@ -4,7 +4,7 @@ import 'package:mambopoint/models/user_role.dart';
 void main() {
   group('parsing', () {
     test('parses every persisted value', () {
-      expect(UserRole.tryParse('owner'), UserRole.owner);
+      expect(UserRole.tryParse('super_admin'), UserRole.super_admin);
       expect(UserRole.tryParse('ADMIN'), UserRole.admin);
       expect(UserRole.tryParse(' manager '), UserRole.manager);
       expect(UserRole.tryParse('staff'), UserRole.staff);
@@ -18,7 +18,7 @@ void main() {
     test('falls back to the least privileged role', () {
       expect(UserRole.parseOrLeastPrivileged('superuser'), UserRole.staff);
       expect(UserRole.parseOrLeastPrivileged(null), UserRole.staff);
-      expect(UserRole.parseOrLeastPrivileged('owner'), UserRole.owner);
+      expect(UserRole.parseOrLeastPrivileged('super_admin'), UserRole.super_admin);
     });
 
     test('value round trips for every role', () {
@@ -35,8 +35,8 @@ void main() {
       }
     });
 
-    test('owner, admin and manager manage products', () {
-      expect(UserRole.owner.canManageProducts, isTrue);
+    test('super_admin and admin manage products', () {
+      expect(UserRole.super_admin.canManageProducts, isTrue);
       expect(UserRole.admin.canManageProducts, isTrue);
       expect(UserRole.manager.canManageProducts, isTrue);
       expect(UserRole.staff.canManageProducts, isFalse);
@@ -47,15 +47,15 @@ void main() {
       expect(UserRole.staff.canManageCategories, isFalse);
     });
 
-    test('only owner and admin manage the business', () {
-      expect(UserRole.owner.canManageBusiness, isTrue);
+    test('only super_admin and admin manage the business', () {
+      expect(UserRole.super_admin.canManageBusiness, isTrue);
       expect(UserRole.admin.canManageBusiness, isTrue);
       expect(UserRole.manager.canManageBusiness, isFalse);
       expect(UserRole.staff.canManageBusiness, isFalse);
     });
 
     test('labels are human readable', () {
-      expect(UserRole.owner.label, 'Owner');
+      expect(UserRole.super_admin.label, 'Super Admin');
       expect(UserRole.staff.label, 'Staff');
     });
   });
