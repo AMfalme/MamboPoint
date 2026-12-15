@@ -31,17 +31,28 @@ enum StockStatus {
 /// written explicitly as `null` rather than omitted, so the document shape is
 /// stable and the security rules can validate every field.
 class Product {
-  const Product({
+  /// Redirecting constructor: canonicalises the fields the security
+  /// rules validate strictly (name, sku, barcode, categoryId,
+  /// categoryName, description, unit must be trimmed and non-empty
+  /// when present; imageWidth/imageHeight must be ints or null).
+  ///
+  /// nameLower/skuLower are derived from the canonical values with a
+  /// plain toLowerCase(), which is exactly what firestore.rules
+  /// (isValidProduct) compares against, so any constructed product -
+  /// form, seed, test, or fromMap - yields a rules-valid payload
+  /// shape. Note the constructor is no longer const: buildNameTokens
+  /// runs whenever nameTokens is not supplied explicitly.
+  Product({
     required this.id,
-    required this.name,
-    required this.sku,
+    required String name,
+    required String sku,
     this.businessId = '',
     this.ownerId = '',
-    this.barcode,
-    this.categoryId,
-    this.categoryName,
-    this.description,
-    this.unit = ProductUnits.defaultUnit,
+    String? barcode,
+    String? categoryId,
+    String? categoryName,
+    String? description,
+    String? unit,
     this.purchasePrice = 0,
     this.sellingPrice = 0,
     this.stockQuantity = 0,
@@ -49,8 +60,8 @@ class Product {
     this.imageUrl,
     this.imagePublicId,
     this.imageFormat,
-    this.imageWidth,
-    this.imageHeight,
+    int? imageWidth,
+    int? imageHeight,
     this.imageResourceType,
     this.isActive = true,
     this.isPublic = false,
@@ -58,8 +69,17 @@ class Product {
     this.updatedAt,
     this.createdBy,
     this.updatedBy,
-    this.nameTokens = const <String>[],
-  });
+    List<String>? nameTokens,
+  }) : name = name.trim(),
+       sku = sku.trim(),
+       barcode = trimmedOrNull(barcode),
+       categoryId = trimmedOrNull(categoryId),
+       categoryName = trimmedOrNull(categoryName),
+       description = trimmedOrNull(description),
+       unit = ProductUnits.orDefault(unit),
+       imageWidth = imageWidth?.round(),
+       imageHeight = imageHeight?.round(),
+       nameTokens = nameTokens ?? buildNameTokens(name);
 
   final String id;
 
@@ -150,9 +170,11 @@ class Product {
   final List<String> nameTokens;
 
   /// Lowercase name, persisted for sorting and case-insensitive matching.
+  /// Must equal name.toLowerCase() exactly (see firestore.rules).
   String get nameLower => normalizeName(name);
 
-  /// Lowercase, whitespace-free SKU for prefix search and uniqueness claims.
+  /// Lowercase SKU for prefix search. Must equal sku.toLowerCase()
+  /// exactly, internal whitespace included (see firestore.rules).
   String get skuLower => normalizeSku(sku);
 
   /// Stock state derived from [stockQuantity] and [lowStockThreshold].
@@ -186,8 +208,7 @@ class Product {
   bool get hasImage => (imageUrl ?? '').trim().isNotEmpty;
 
   /// Whether the product has a Cloudinary-managed image with a public id.
-  bool get hasCloudinaryImage =>
-      (imagePublicId ?? '').trim().isNotEmpty;
+  bool get hasCloudinaryImage => (imagePublicId ?? '').trim().isNotEmpty;
 
   bool get hasBarcode => (barcode ?? '').trim().isNotEmpty;
 
@@ -204,7 +225,14 @@ class Product {
     final String needle = query.trim().toLowerCase();
     if (needle.isEmpty) return true;
     if (name.toLowerCase().contains(needle)) return true;
+    // skuLower preserves internal whitespace (rules require
+    // skuLower == sku.lower()), so also match whitespace-stripped forms.
     if (skuLower.contains(needle)) return true;
+    final String needleNoSpaces = needle.replaceAll(RegExp(r'\s+'), '');
+    if (needleNoSpaces.isNotEmpty &&
+        skuLower.replaceAll(RegExp(r'\s+'), '').contains(needleNoSpaces)) {
+      return true;
+    }
     return (barcode ?? '').toLowerCase().contains(needle);
   }
 
@@ -258,7 +286,7 @@ class Product {
     'ownerId': ownerId,
     'name': name,
     'nameLower': nameLower,
-    'nameTokens': nameTokens.isEmpty ? buildNameTokens(name) : nameTokens,
+    'nameTokens': nameTokens,
     'sku': sku,
     'skuLower': skuLower,
     'barcode': barcode,
@@ -298,16 +326,21 @@ class Product {
     required String businessId,
     required String ownerId,
     required FieldValue serverTimestamp,
-  }) => <String, dynamic>{
-    ...toMap(),
-    'id': documentId,
-    'businessId': businessId,
-    'ownerId': ownerId,
-    'createdAt': serverTimestamp,
-    'updatedAt': serverTimestamp,
-    'createdBy': uid,
-    'updatedBy': uid,
-  };
+  }) {
+    final Map<String, dynamic> data = toMap();
+    // Always regenerate tokens from the canonical (trimmed) name so a
+    // stale token list can never reach Firestore, and stay within the
+    // 24-entry rules limit.
+    data['nameTokens'] = buildNameTokens(name);
+    data['id'] = documentId;
+    data['businessId'] = businessId;
+    data['ownerId'] = ownerId;
+    data['createdAt'] = serverTimestamp;
+    data['updatedAt'] = serverTimestamp;
+    data['createdBy'] = uid;
+    data['updatedBy'] = uid;
+    return data;
+  }
 
   /// Payload for `update()` on an existing document. `createdAt`/`createdBy`
   /// are omitted so they survive the merge untouched, which is also what the

@@ -44,11 +44,22 @@ List<String> buildNameTokens(
 
 /// Lowercase form of a product/category name, stored for sorting and
 /// case-insensitive matching.
-String normalizeName(String name) => normalizeForSearch(name);
+///
+/// IMPORTANT: this must stay exactly `name.toLowerCase()` (with callsites
+/// supplying an already-trimmed name) because `firestore.rules`
+/// (`isValidProduct` / `isValidCategory`) requires
+/// `nameLower == name.lower()` on every write. Trimming here would break
+/// that equality for any untrimmed input.
+String normalizeName(String name) => name.toLowerCase();
 
-/// Lowercase, whitespace-free form of an SKU, stored for prefix search and
-/// uniqueness claims.
-String normalizeSku(String sku) => uniqueKey(sku);
+/// Lowercase form of an SKU, stored for prefix search.
+///
+/// IMPORTANT: like [normalizeName], this must stay exactly
+/// `sku.toLowerCase()` — the rules require `skuLower == sku.lower()`, so
+/// internal whitespace must be preserved. (Whitespace-*stripped* keys are
+/// still used where the rules allow them, e.g. `skuIndex` document ids via
+/// [uniqueKey]; the persisted `skuLower` field itself may not strip.)
+String normalizeSku(String sku) => sku.toLowerCase();
 
 /// Lowercase, whitespace-free form of a barcode. Barcodes are digits in
 /// practice, but scanners occasionally emit spaces or letters.

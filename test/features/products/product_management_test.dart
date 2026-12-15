@@ -271,7 +271,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  Product editableProduct() => const Product(
+  Product editableProduct() => Product(
     id: 'prd-1',
     name: 'Fresh Tomatoes',
     sku: 'TOM-001',

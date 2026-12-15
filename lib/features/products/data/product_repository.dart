@@ -31,9 +31,7 @@ class ProductRepository implements ProductReader, ProductWriter {
   /// Null in the default provider wiring: cleanup becomes a no-op.
   final Future<void> Function(String publicId)? _imageDeleter;
 
-  CollectionReference<Map<String, dynamic>> _productsRef(
-    String businessId,
-  ) {
+  CollectionReference<Map<String, dynamic>> _productsRef(String businessId) {
     return _firestore.collection(FirestorePaths.products(businessId));
   }
 
@@ -55,17 +53,27 @@ class ProductRepository implements ProductReader, ProductWriter {
       );
     }
 
+    // DIAGNOSTIC (createProduct): the current step is captured so a
+    // permission-denied can be attributed to the exact Firestore
+    // operation (business read vs product set) — the app otherwise only
+    // ever sees "permission-denied". Declared before try so the catch
+    // block can read it. Safe in release: operation names + Firebase
+    // codes only, no document contents or credentials.
+    String step = 'step0:prepare';
     try {
-      final DocumentReference<Map<String, dynamic>> productRef =
-          _productsRef(businessId).doc();
+      final DocumentReference<Map<String, dynamic>> productRef = _productsRef(
+        businessId,
+      ).doc();
 
       // Ownership is derived from the business document (ownerId), never
       // from the payload: staff create products *for* the business.
+      step = 'step1:read-business-owner';
       final String ownerId = await _requireBusinessOwnerId(businessId);
 
+      step = 'step2:set-product';
       await productRef.set(
         product.toCreateMap(
-          uid: createdBy,
+          uid: createdBy.trim(),
           documentId: productRef.id,
           businessId: businessId,
           ownerId: ownerId,
@@ -77,16 +85,34 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
+      final String? firebaseCode = error is FirebaseException
+          ? error.code
+          : null;
       logError(
         error,
         stackTrace,
-        context: 'ProductRepository.createProduct',
+        context:
+            'ProductRepository.createProduct '
+            '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
       );
 
-      throw mapError(
+      final AppException mapped = mapError(
         error,
         fallbackMessage: 'Unable to save product.',
       );
+      // Keep the original Firebase code/message distinguishable from the
+      // user-friendly copy (mapError already copies both; this repeats
+      // the code explicitly in case the mapper changes).
+      if (firebaseCode != null &&
+          mapped.code != firebaseCode &&
+          mapped.technicalMessage == null) {
+        throw AppException(
+          userMessage: mapped.userMessage,
+          technicalMessage: error.toString(),
+          code: firebaseCode,
+        );
+      }
+      throw mapped;
     }
   }
 
@@ -117,13 +143,14 @@ class ProductRepository implements ProductReader, ProductWriter {
     }
 
     try {
-      final DocumentReference<Map<String, dynamic>> productRef =
-          _productsRef(businessId).doc(product.id);
+      final DocumentReference<Map<String, dynamic>> productRef = _productsRef(
+        businessId,
+      ).doc(product.id);
 
       // Never create a document via the edit path: if the product is not
       // in *this* business, fail instead of writing across tenants.
-      final DocumentSnapshot<Map<String, dynamic>> existing =
-          await productRef.get();
+      final DocumentSnapshot<Map<String, dynamic>> existing = await productRef
+          .get();
       if (!existing.exists) {
         throw const NotFoundException();
       }
@@ -158,16 +185,9 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
-      logError(
-        error,
-        stackTrace,
-        context: 'ProductRepository.updateProduct',
-      );
+      logError(error, stackTrace, context: 'ProductRepository.updateProduct');
 
-      throw mapError(
-        error,
-        fallbackMessage: 'Unable to update product.',
-      );
+      throw mapError(error, fallbackMessage: 'Unable to update product.');
     }
   }
 
@@ -195,11 +215,12 @@ class ProductRepository implements ProductReader, ProductWriter {
     }
 
     try {
-      final DocumentReference<Map<String, dynamic>> productRef =
-          _productsRef(businessId).doc(productId);
+      final DocumentReference<Map<String, dynamic>> productRef = _productsRef(
+        businessId,
+      ).doc(productId);
 
-      final DocumentSnapshot<Map<String, dynamic>> existing =
-          await productRef.get();
+      final DocumentSnapshot<Map<String, dynamic>> existing = await productRef
+          .get();
       if (!existing.exists) {
         throw const NotFoundException();
       }
@@ -215,11 +236,7 @@ class ProductRepository implements ProductReader, ProductWriter {
 
       await productRef.set(
         current
-            .copyWith(
-              businessId: businessId,
-              ownerId: ownerId,
-              isActive: false,
-            )
+            .copyWith(businessId: businessId, ownerId: ownerId, isActive: false)
             .toUpdateMap(
               uid: updatedBy,
               businessId: businessId,
@@ -237,16 +254,9 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
-      logError(
-        error,
-        stackTrace,
-        context: 'ProductRepository.deleteProduct',
-      );
+      logError(error, stackTrace, context: 'ProductRepository.deleteProduct');
 
-      throw mapError(
-        error,
-        fallbackMessage: 'Unable to delete product.',
-      );
+      throw mapError(error, fallbackMessage: 'Unable to delete product.');
     }
   }
 
@@ -275,8 +285,8 @@ class ProductRepository implements ProductReader, ProductWriter {
         technicalMessage: 'Business document missing for product write',
       );
     }
-    final String ownerId =
-        (businessDoc.data()?['ownerId'] as String? ?? '').trim();
+    final String ownerId = (businessDoc.data()?['ownerId'] as String? ?? '')
+        .trim();
     if (ownerId.isEmpty) {
       throw const AppException(
         userMessage: ErrorMessages.sessionExpired,
@@ -343,16 +353,9 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
-      logError(
-        error,
-        stackTrace,
-        context: 'ProductRepository.fetchProducts',
-      );
+      logError(error, stackTrace, context: 'ProductRepository.fetchProducts');
 
-      throw mapError(
-        error,
-        fallbackMessage: ErrorMessages.loadProducts,
-      );
+      throw mapError(error, fallbackMessage: ErrorMessages.loadProducts);
     }
   }
 
@@ -382,7 +385,9 @@ class ProductRepository implements ProductReader, ProductWriter {
         ? product.ownerId
         : await _requireBusinessOwnerId(businessId);
 
-    await _productsRef(businessId).doc(productId).set(
+    await _productsRef(businessId)
+        .doc(productId)
+        .set(
           product
               .copyWith(
                 businessId: businessId,
@@ -420,8 +425,9 @@ class ProductRepository implements ProductReader, ProductWriter {
         query = query.where('categoryId', isEqualTo: categoryId);
       }
 
-      final QuerySnapshot<Map<String, dynamic>> snapshot =
-          await query.limit(limit).get();
+      final QuerySnapshot<Map<String, dynamic>> snapshot = await query
+          .limit(limit)
+          .get();
 
       final List<Product> products = snapshot.docs
           .map(Product.fromDocument)
@@ -440,10 +446,7 @@ class ProductRepository implements ProductReader, ProductWriter {
         stackTrace,
         context: 'ProductRepository.fetchPublicProducts',
       );
-      throw mapError(
-        error,
-        fallbackMessage: ErrorMessages.loadProducts,
-      );
+      throw mapError(error, fallbackMessage: ErrorMessages.loadProducts);
     }
   }
 
@@ -466,10 +469,7 @@ class ProductRepository implements ProductReader, ProductWriter {
             context: 'ProductRepository.watchProduct',
           );
 
-          throw mapError(
-            error,
-            fallbackMessage: ErrorMessages.loadProduct,
-          );
+          throw mapError(error, fallbackMessage: ErrorMessages.loadProduct);
         });
   }
 
@@ -479,8 +479,9 @@ class ProductRepository implements ProductReader, ProductWriter {
     required String productId,
   }) async {
     try {
-      final DocumentSnapshot<Map<String, dynamic>> doc =
-          await _productsRef(businessId).doc(productId).get();
+      final DocumentSnapshot<Map<String, dynamic>> doc = await _productsRef(
+        businessId,
+      ).doc(productId).get();
 
       if (!doc.exists) return null;
 
@@ -488,16 +489,9 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
-      logError(
-        error,
-        stackTrace,
-        context: 'ProductRepository.getProduct',
-      );
+      logError(error, stackTrace, context: 'ProductRepository.getProduct');
 
-      throw mapError(
-        error,
-        fallbackMessage: ErrorMessages.loadProduct,
-      );
+      throw mapError(error, fallbackMessage: ErrorMessages.loadProduct);
     }
   }
 
@@ -508,10 +502,7 @@ class ProductRepository implements ProductReader, ProductWriter {
     required Object? cursor,
     required int limit,
   }) async {
-    Query<Map<String, dynamic>> query = _buildBaseQuery(
-      businessId,
-      filter,
-    );
+    Query<Map<String, dynamic>> query = _buildBaseQuery(businessId, filter);
 
     query = query.orderBy(
       filter.sort.firestoreField,
@@ -531,8 +522,9 @@ class ProductRepository implements ProductReader, ProductWriter {
       query = query.startAfterDocument(cursor);
     }
 
-    final QuerySnapshot<Map<String, dynamic>> snapshot =
-        await query.limit(limit + 1).get();
+    final QuerySnapshot<Map<String, dynamic>> snapshot = await query
+        .limit(limit + 1)
+        .get();
 
     final List<Product> fetched = snapshot.docs
         .map(Product.fromDocument)
@@ -540,9 +532,7 @@ class ProductRepository implements ProductReader, ProductWriter {
 
     final bool hasMore = fetched.length > limit;
 
-    final List<Product> page = hasMore
-        ? fetched.sublist(0, limit)
-        : fetched;
+    final List<Product> page = hasMore ? fetched.sublist(0, limit) : fetched;
 
     final List<Product> visible = page
         .where(filter.matches)
@@ -634,10 +624,7 @@ class ProductRepository implements ProductReader, ProductWriter {
     for (final QuerySnapshot<Map<String, dynamic>> snapshot in snapshots) {
       for (final QueryDocumentSnapshot<Map<String, dynamic>> doc
           in snapshot.docs) {
-        merged.putIfAbsent(
-          doc.id,
-          () => Product.fromDocument(doc),
-        );
+        merged.putIfAbsent(doc.id, () => Product.fromDocument(doc));
 
         if (merged.length >= ProductQueryLimits.searchCombinedLimit) {
           break;
@@ -666,28 +653,28 @@ class ProductRepository implements ProductReader, ProductWriter {
   }
 
   /// Orders merged search results in memory.
-  static void _sortInMemory(
-    List<Product> products,
-    ProductSortOrder sort,
-  ) {
+  static void _sortInMemory(List<Product> products, ProductSortOrder sort) {
     final DateTime epoch = DateTime.fromMillisecondsSinceEpoch(0);
 
     int compare(Product a, Product b) {
       final int primary = switch (sort) {
-        ProductSortOrder.nameAscending =>
-          a.nameLower.compareTo(b.nameLower),
+        ProductSortOrder.nameAscending => a.nameLower.compareTo(b.nameLower),
 
-        ProductSortOrder.sellingPriceAscending =>
-          a.sellingPrice.compareTo(b.sellingPrice),
+        ProductSortOrder.sellingPriceAscending => a.sellingPrice.compareTo(
+          b.sellingPrice,
+        ),
 
-        ProductSortOrder.sellingPriceDescending =>
-          b.sellingPrice.compareTo(a.sellingPrice),
+        ProductSortOrder.sellingPriceDescending => b.sellingPrice.compareTo(
+          a.sellingPrice,
+        ),
 
-        ProductSortOrder.stockAscending =>
-          a.stockQuantity.compareTo(b.stockQuantity),
+        ProductSortOrder.stockAscending => a.stockQuantity.compareTo(
+          b.stockQuantity,
+        ),
 
-        ProductSortOrder.recentlyUpdated =>
-          (b.updatedAt ?? epoch).compareTo(a.updatedAt ?? epoch),
+        ProductSortOrder.recentlyUpdated => (b.updatedAt ?? epoch).compareTo(
+          a.updatedAt ?? epoch,
+        ),
       };
 
       if (primary != 0) return primary;

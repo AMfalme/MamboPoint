@@ -48,17 +48,25 @@ void main() {
   });
 
   group('normalisation helpers', () {
-    test('normalizeSku lowercases and strips whitespace', () {
-      expect(normalizeSku(' TOM-001 '), 'tom-001');
-      expect(normalizeSku('tom 001'), 'tom001');
+    // firestore.rules `isValidProduct` requires
+    // `skuLower == sku.lower()` and `nameLower == name.lower()` EXACTLY
+    // (internal whitespace preserved). The helpers must therefore be a
+    // plain lowercase; whitespace-stripped keys are only for index doc
+    // ids (via `uniqueKey`), never for the persisted fields.
+    test('normalizeSku is exactly lowercase (rules contract)', () {
+      expect(normalizeSku('TOM-001'), 'tom-001');
+      expect(normalizeSku('ABC 123'), 'abc 123'); // internal space kept
+      expect(normalizeSku('AbC  XyZ'), 'abc  xyZ'.toLowerCase());
     });
 
     test('normalizeBarcode strips whitespace', () {
       expect(normalizeBarcode(' 616110 123456 '), '616110123456');
     });
 
-    test('normalizeName lowercases and trims', () {
-      expect(normalizeName('  Fresh Tomatoes '), 'fresh tomatoes');
+    test('normalizeName is exactly lowercase (rules contract)', () {
+      // No trimming here: callsites supply trimmed names, and the rules
+      // compare against `name.lower()` verbatim.
+      expect(normalizeName('Fresh Tomatoes'), 'fresh tomatoes');
     });
   });
 }
