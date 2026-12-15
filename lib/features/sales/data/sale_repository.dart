@@ -109,6 +109,9 @@ class SaleRepository {
         int totalQuantity = 0;
 
         for (final ({String productId, int quantity}) line in lines) {
+          // Per-line attribution: a permission-denied on line N names
+          // the exact product path instead of a generic step.
+          step = 'step3:line/${line.productId}';
           final DocumentReference<Map<String, dynamic>> productRef = _firestore
               .collection(FirestorePaths.products(businessId))
               .doc(line.productId);
@@ -155,6 +158,12 @@ class SaleRepository {
               .collection(FirestorePaths.inventoryMovements(businessId))
               .doc();
 
+          // Stamp `createdAt` with the server timestamp inline:
+          // InventoryMovement.toMap() writes `createdAt: null` for a
+          // just-built movement (createdAt is null until read back),
+          // and the rules require a real timestamp - the null was a
+          // second, independent permission-denied cause (movement
+          // create) even once the sale shape is deployed.
           transaction.set(
             movementRef,
             InventoryMovement(
@@ -166,7 +175,7 @@ class SaleRepository {
               resultingStock: resultingStock,
               reason: InventoryMovement.reasonSale,
               createdBy: soldBy,
-            ).toMap(),
+            ).toMap()..['createdAt'] = FieldValue.serverTimestamp(),
           );
         }
 
@@ -219,6 +228,7 @@ class SaleRepository {
             '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
         data: <String, Object?>{
           'businessId': businessId,
+          'salePath': FirestorePaths.sales(businessId),
           'saleId': saleId,
           'paymentMethod': payment.method.value,
         },

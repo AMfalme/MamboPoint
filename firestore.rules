@@ -103,7 +103,13 @@ service cloud.firestore {
     // Staff: view only for this phase (create/edit/deactivate are "Optional",
     // we deliberately deny them until an explicit permission model is added).
     function canViewProducts(businessId) {
-      return hasRole(businessId, ['owner', 'admin', 'manager', 'staff']);
+      // Cashiers are sellers (canSell): checkout re-reads product docs
+      // inside its transaction, and Firestore requires read access to
+      // every document a transaction touches before commit. Without
+      // 'cashier' here a cashier's sale fails permission-denied at the
+      // product read even though selling itself is allowed. This
+      // grants no catalogue-write rights (see canManageProducts).
+      return hasRole(businessId, ['owner', 'admin', 'manager', 'staff', 'cashier']);
     }
 
     function canManageProducts(businessId) {
@@ -521,6 +527,7 @@ service cloud.firestore {
           && isStr(data.saleId) && data.saleId.size() >= 1
           && data.saleId.size() <= 128
           && isInt(data.quantityDelta)
+          && data.quantityDelta < 0
           && data.quantityDelta >= -1000000000
           && data.quantityDelta <= 1000000000
           && isInt(data.resultingStock)
