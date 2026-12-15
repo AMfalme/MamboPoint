@@ -1,9 +1,12 @@
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/navigation/app_destination.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/error_mapper.dart';
 import '../../../core/widgets/app_snack.dart';
 import '../../../core/widgets/empty_state.dart';
@@ -15,6 +18,8 @@ import '../../../features/cart/providers/cart_provider.dart';
 import '../../../features/products/presentation/add_product_page.dart';
 import '../../../features/products/presentation/edit_product_page.dart';
 import '../../../features/products/presentation/product_details_page.dart';
+import '../../../features/sales/data/sale_models.dart';
+import '../../../features/sales/providers/sale_providers.dart';
 import '../../../models/product.dart';
 import '../domain/product_list_state.dart';
 import '../providers/product_list_provider.dart';
@@ -86,6 +91,15 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 
   /// Whether the transaction panel is minimized.
   bool _transactionCollapsed = false;
+
+  /// True while a checkout transaction is in flight (double-submit guard).
+  bool _isCheckingOut = false;
+
+  /// Idempotency key for the in-flight checkout attempt. Generated when
+  /// PAY NOW is pressed and reused only by retries of that same press,
+  /// so the repository's transaction can return the original sale
+  /// instead of double-decrementing stock.
+  String? _pendingSaleId;
 
   /// Internal navigation handlers used when external callbacks
   /// are not supplied.
@@ -190,7 +204,10 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     }
 
     return TransactionPanel(
-      onCheckout: widget.onCheckout,
+      // External hosts may supply their own checkout; otherwise the
+      // internal Firestore-backed handler runs.
+      onCheckout: widget.onCheckout ?? _completeSaleInternal,
+      isCheckingOut: _isCheckingOut,
       onToggleCollapsed: () {
         setState(() => _transactionCollapsed = true);
       },
@@ -404,7 +421,12 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                       widget.onToggleActive ?? _internalOnToggleActive!,
                   onDelete: widget.onDelete ?? _internalOnDelete!,
                   onAddToCart: widget.showTransaction
-                      ? ref.read(cartProvider.notifier).add
+                      ? (Product product) => ref
+                            .read(cartProvider.notifier)
+                            .add(
+                              product,
+                              businessId: ref.read(requireBusinessIdProvider),
+                            )
                       : null,
                 ),
               );
@@ -539,6 +561,92 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 
       ref.read(productListProvider.notifier).refresh();
     });
+  }
+
+  /// Completes the open sale against Firestore.
+  ///
+  /// The sale is re-priced and stock-checked transactionally by
+  /// `SaleRepository` from the live product documents — the cart's
+  /// snapshot prices are never trusted here. The cart is cleared and
+  /// the product list refreshed **only after** the transaction commits;
+  /// on failure the cart is preserved untouched and the error is shown.
+  Future<void> _completeSaleInternal() async {
+    if (_isCheckingOut || !mounted) return;
+
+    final String? uid = ref.read(currentUserIdProvider);
+    if (uid == null || uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
+      return;
+    }
+    if (!ref.read(canSellProductsProvider)) {
+      AppSnack.error(context, ErrorMessages.noPermission);
+      return;
+    }
+
+    final List<CartLine> lines = ref.read(cartProvider);
+    if (lines.isEmpty) return;
+
+    final String businessId = ref.read(requireBusinessIdProvider);
+    final String? cartBusinessId = ref.read(cartProvider.notifier).businessId;
+    if (cartBusinessId != null && cartBusinessId != businessId) {
+      AppSnack.error(
+        context,
+        'This cart belongs to another business. Please clear it and '
+        'start a new sale.',
+      );
+      return;
+    }
+
+    // Fresh id per press; reused only if this same press is retried
+    // after a failure with the cart unchanged (idempotent retry).
+    _pendingSaleId ??= 'sale-${DateTime.now().microsecondsSinceEpoch}';
+
+    setState(() => _isCheckingOut = true);
+
+    try {
+      final Sale sale = await ref
+          .read(saleRepositoryProvider)
+          .completeSale(
+            businessId: businessId,
+            soldBy: uid,
+            lines: lines
+                .map(
+                  (CartLine line) => (
+                    productId: line.product.id,
+                    quantity: line.quantity,
+                  ),
+                )
+                .toList(growable: false),
+            saleId: _pendingSaleId!,
+          );
+
+      // Committed: now (and only now) clear the cart and refresh stock.
+      _pendingSaleId = null;
+      ref.read(cartProvider.notifier).clear();
+      unawaited(ref.read(productListProvider.notifier).refresh());
+
+      if (!mounted) return;
+      AppSnack.success(
+        context,
+        'Sale completed — ${CurrencyFormatter.format(sale.total)}',
+      );
+    } on AppException catch (error) {
+      if (!mounted) return;
+      AppSnack.error(context, error.userMessage);
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'ProductsPage.completeSale');
+      if (!mounted) return;
+      AppSnack.error(
+        context,
+        mapError(
+          error,
+          fallbackMessage:
+              'We could not complete this sale. Please try again.',
+        ).userMessage,
+      );
+    } finally {
+      if (mounted) setState(() => _isCheckingOut = false);
+    }
   }
 
   /// Toggle a product's active status in Firestore.

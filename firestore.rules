@@ -122,6 +122,14 @@ service cloud.firestore {
       return hasRole(businessId, ['owner', 'admin']);
     }
 
+    // POS sellers: wider than product managers — cashiers may complete
+    // sales (and the decrease-only stock update that accompanies them)
+    // without gaining catalogue edit rights. Mirrored client-side by
+    // `sellerRoles` / `canSellProductsProvider`.
+    function canSell(businessId) {
+      return hasRole(businessId, ['owner', 'admin', 'manager', 'cashier']);
+    }
+
     // -----------------------------------------------------------------
     // Reusable value validators
     // -----------------------------------------------------------------
@@ -199,8 +207,12 @@ service cloud.firestore {
       }
 
       allow read: if isMember(businessId)
-        || (isSignedIn() && resource.data.ownerId == uid());
-
+        || (
+          isSignedIn()
+          && uid() == memberId
+          && businessExists(businessId)
+          && businessData(businessId).ownerId == uid()
+        );
       // Self-serve bootstrap: a signed-in user may register a business they
       // own. This cannot hijack an existing tenant because ownerId is forced
       // to equal the caller and the document id must be new.
@@ -403,8 +415,49 @@ service cloud.firestore {
     // -----------------------------------------------------------------
 
     match /businesses/{businessId}/sales/{saleId} {
+
+      // A completed POS sale. The client transaction re-prices every
+      // line from the product documents; the rules pin the document
+      // shape, the seller, and the tenant, and forbid later edits.
+      function isValidSaleItem(item) {
+        return item is map
+          && isStr(item.productId) && item.productId.size() >= 1
+          && item.productId.size() <= 128
+          && isValidName(item.productName)
+          && isStr(item.sku) && item.sku.size() >= 1 && item.sku.size() <= 64
+          && isStr(item.unit) && item.unit.size() >= 1 && item.unit.size() <= 32
+          && isMoney(item.unitPrice)
+          && isInt(item.quantity) && item.quantity >= 1
+          && item.quantity <= 1000000000
+          && isMoney(item.lineTotal);
+      }
+
+      function isValidSale(data) {
+        return data.id == saleId
+          && data.businessId == businessId
+          && data.items is list
+          && data.items.size() >= 1
+          && data.items.size() <= 500
+          && isMoney(data.total)
+          && isInt(data.itemCount) && data.itemCount >= 1
+          && data.itemCount <= 500
+          && isInt(data.totalQuantity) && data.totalQuantity >= 1
+          && data.soldBy == uid()
+          && isTimestamp(data.createdAt)
+          && data.keys().hasOnly([
+            'id', 'businessId', 'items', 'total', 'itemCount',
+            'totalQuantity', 'soldBy', 'createdAt',
+          ]);
+      }
+
       allow read: if isMember(businessId);
-      allow create, update, delete: if false;
+
+      allow create: if canSell(businessId)
+        && isValidSale(request.resource.data)
+        && request.resource.data.items.size() == request.resource.data.itemCount;
+
+      // Sales are immutable history once written.
+      allow update, delete: if false;
     }
 
     match /businesses/{businessId}/customers/{customerId} {
@@ -413,8 +466,36 @@ service cloud.firestore {
     }
 
     match /businesses/{businessId}/inventory_movements/{movementId} {
+
+      function isValidMovement(data) {
+        return data.id == movementId
+          && data.businessId == businessId
+          && isStr(data.productId) && data.productId.size() >= 1
+          && data.productId.size() <= 128
+          && isStr(data.saleId) && data.saleId.size() >= 1
+          && data.saleId.size() <= 128
+          && isInt(data.quantityDelta)
+          && data.quantityDelta >= -1000000000
+          && data.quantityDelta <= 1000000000
+          && isInt(data.resultingStock)
+          && data.resultingStock >= 0
+          && data.resultingStock <= 1000000000
+          && data.reason == 'sale'
+          && data.createdBy == uid()
+          && isTimestamp(data.createdAt)
+          && data.keys().hasOnly([
+            'id', 'businessId', 'productId', 'saleId', 'quantityDelta',
+            'resultingStock', 'reason', 'createdBy', 'createdAt',
+          ]);
+      }
+
       allow read: if isMember(businessId);
-      allow create, update, delete: if false;
+
+      allow create: if canSell(businessId)
+        && isValidMovement(request.resource.data);
+
+      // Movements are append-only audit records.
+      allow update, delete: if false;
     }
 
     match /businesses/{businessId}/settings/{settingId} {
@@ -542,13 +623,51 @@ service cloud.firestore {
         && request.resource.data.createdBy == uid()
         && request.resource.data.updatedBy == uid();
 
+      // Checkout stock adjustment: a seller may *only* decrement stock
+      // as part of completing a sale. Every other field must remain
+      // exactly as stored, stock may never increase or go negative, and
+      // the audit stamp must be the caller. This grants no catalogue
+      // edit rights beyond selling.
+      function isStockDecreaseOnly() {
+        return canSell(businessId)
+          && isValidProduct()
+          && unchanged('id')
+          && unchanged('name')
+          && unchanged('nameLower')
+          && unchanged('nameTokens')
+          && unchanged('sku')
+          && unchanged('skuLower')
+          && unchanged('barcode')
+          && unchanged('categoryId')
+          && unchanged('categoryName')
+          && unchanged('description')
+          && unchanged('unit')
+          && unchanged('purchasePrice')
+          && unchanged('sellingPrice')
+          && unchanged('lowStockThreshold')
+          && unchanged('imageUrl')
+          && unchanged('imagePublicId')
+          && unchanged('imageFormat')
+          && unchanged('imageWidth')
+          && unchanged('imageHeight')
+          && unchanged('imageResourceType')
+          && unchanged('isActive')
+          && unchanged('createdAt')
+          && unchanged('createdBy')
+          && request.resource.data.updatedBy == uid()
+          && isInt(request.resource.data.stockQuantity)
+          && request.resource.data.stockQuantity >= 0
+          && request.resource.data.stockQuantity < resource.data.stockQuantity;
+      }
+
       // Covers normal edits and activate/deactivate. Audit fields are
       // preserved and retagged with the current user.
-      allow update: if canManageProducts(businessId)
-        && isValidProduct()
-        && unchanged('createdAt')
-        && unchanged('createdBy')
-        && request.resource.data.updatedBy == uid();
+      allow update: if (canManageProducts(businessId)
+          && isValidProduct()
+          && unchanged('createdAt')
+          && unchanged('createdBy')
+          && request.resource.data.updatedBy == uid())
+        || isStockDecreaseOnly();
 
       // Spec section 9: products are never hard-deleted by a client.
       allow delete: if false;

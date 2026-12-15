@@ -1,5 +1,4 @@
 
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -9,7 +8,6 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'core/layout/app_shell.dart';
 import 'core/navigation/app_destination.dart';
 import 'core/providers/firebase_providers.dart';
-import 'core/preview/preview_data.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/auth_gate.dart';
 import 'features/auth/presentation/login_page.dart';
@@ -17,12 +15,8 @@ import 'features/auth/providers/session_providers.dart';
 import 'features/dashboard/presentation/dashboard_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
 import 'features/products/presentation/products_page.dart';
-import 'features/products/providers/category_providers.dart';
-import 'features/products/providers/product_list_provider.dart';
 import 'features/shop/presentation/shop_page.dart';
 import 'firebase_options.dart';
-import 'models/category.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,55 +27,13 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  await testFirestore();
-
-  // Check if this is the first visit and redirect to shop if needed
-  final prefs = await SharedPreferences.getInstance();
-  final hasVisitedBefore = prefs.getBool('has_visited_before') ?? false;
-  if (!hasVisitedBefore) {
-    await prefs.setBool('has_visited_before', true);
-    // Redirect to shop - will be handled by routing
-    // We'll use a simple approach: just mark as visited and let the app handle navigation
-  }
-
-  runApp(
-    ProviderScope(
-      overrides: [
-        // Review mode: use the in-memory product catalogue.
-        productReaderProvider.overrideWithValue(
-          PreviewProductReader(),
-        ),
-        requireBusinessIdProvider.overrideWithValue(
-          PreviewCatalog.businessId,
-        ),
-        /// Dynamic role from authentication - removed hardcoded override
-        // currentUserRoleProvider.overrideWithValue(
-        //   UserRole.manager,
-        // ),
-        categoriesProvider.overrideWith(
-          (ref) => Stream<List<Category>>.value(
-            PreviewCatalog.categories,
-          ),
-        ),
-      ],
-      child: const MyApp(),
-    ),
-  );
-}
-
-Future<void> testFirestore() async {
-  try {
-    final firestore = FirebaseFirestore.instance;
-
-    await firestore.collection('connection_tests').add({
-      'message': 'MamboPoint Firebase connection successful',
-      'timestamp': FieldValue.serverTimestamp(),
-    });
-
-    print('SUCCESS: Firestore write completed!');
-  } catch (e) {
-    print('FIRESTORE ERROR: $e');
-  }
+  // Production wiring: the default providers already read real Firestore
+  // data for the signed-in user's active business (membership-derived
+  // requireBusinessIdProvider, Firestore ProductRepository reader/writer,
+  // live categories stream). The in-memory preview catalogue
+  // (PreviewProductReader) is retained only for tests via
+  // ProviderScope overrides — it must never be installed here.
+  runApp(const ProviderScope(child: MyApp()));
 }
 
 /// The destination shown when the app loads (`/`), on browser refresh and

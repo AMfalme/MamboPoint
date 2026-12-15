@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../auth/providers/session_providers.dart';
 import '../../providers/cart_provider.dart';
 
 /// The open sale, pinned to the right of the product list.
@@ -12,20 +13,26 @@ import '../../providers/cart_provider.dart';
 /// unit price and line total, then the running total above a single primary
 /// PAY NOW action.
 ///
-/// Presentation only. It reads and writes [cartProvider], which is in-memory
-/// state; taking payment, decrementing stock and recording the sale belong to
-/// the Sales module and are deliberately out of scope here.
+/// Presentation + checkout trigger. It reads and writes [cartProvider]
+/// for the in-progress lines; completing the sale (repricing from
+/// Firestore, decrementing stock, recording the sale + movements) is
+/// owned by the Sales module and invoked through [onCheckout].
 class TransactionPanel extends ConsumerWidget {
   const TransactionPanel({
     super.key,
     this.onCheckout,
     this.onToggleCollapsed,
-    this.infoTooltip = 'Checkout is not wired up in the review build.',
+    this.isCheckingOut = false,
+    this.infoTooltip = 'Completes the sale against your business stock.',
   });
 
   /// Raised by PAY NOW. Left null the button is disabled rather than pretending
   /// to take a payment.
   final VoidCallback? onCheckout;
+
+  /// True while a checkout transaction is in flight: PAY NOW disables
+  /// and shows progress so a double-tap cannot submit twice.
+  final bool isCheckingOut;
 
   /// Raised by the minimise control.
   final VoidCallback? onToggleCollapsed;
@@ -82,9 +89,15 @@ class TransactionPanel extends ConsumerWidget {
                 AppSpacing.lg,
               ),
               child: FilledButton.icon(
-                onPressed: onCheckout,
-                icon: const Icon(Icons.point_of_sale_rounded, size: 20),
-                label: const Text('PAY NOW'),
+                onPressed: isCheckingOut ? null : onCheckout,
+                icon: isCheckingOut
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.point_of_sale_rounded, size: 20),
+                label: Text(isCheckingOut ? 'COMPLETING SALE…' : 'PAY NOW'),
                 style: FilledButton.styleFrom(
                   // The mint fill is the loudest element in the panel, which is
                   // correct: it is the one action that ends the sale.
@@ -270,7 +283,11 @@ class _LineTile extends ConsumerWidget {
         children: <Widget>[
           _Stepper(
             quantity: line.quantity,
-            onIncrement: () => cart.add(line.product),
+            onIncrement: () => cart.add(
+              line.product,
+              businessId: cart.businessId ??
+                  ref.read(requireBusinessIdProvider),
+            ),
             onDecrement: () => cart.removeOne(line.product.id),
           ),
           const SizedBox(width: AppSpacing.md),

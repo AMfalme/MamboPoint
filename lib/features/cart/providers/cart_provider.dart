@@ -24,18 +24,48 @@ class CartLine {
 /// The open transaction for the current till session.
 ///
 /// Deliberately UI-only state: it lives in memory, is never written to
-/// Firestore, and resets when the app restarts. Checkout — decrementing stock,
-/// recording the sale, printing a receipt — belongs to the Sales module and is
-/// intentionally not part of this screen.
+/// Firestore as a document, and resets when the app restarts. Completing
+/// a sale (sale + stock + movements) is handled by the Sales module at
+/// checkout; this notifier only owns the *in-progress* lines.
+///
+/// The cart is stamped with the business it was started for
+/// ([businessId]) the first time a line is added. Lines can never mix
+/// businesses: adding a product while another business is active
+/// replaces the cart, so a checkout can never span tenants.
 class CartNotifier extends Notifier<List<CartLine>> {
+  /// Business this cart belongs to; null while the cart is empty.
+  String? _businessId;
+
+  /// The business the current cart belongs to, if any.
+  String? get businessId => _businessId;
+
   @override
   List<CartLine> build() => const <CartLine>[];
 
-  /// Adds one unit of [product], merging into the existing line when the
-  /// product is already in the cart. Ignores inactive products so a disabled
-  /// item cannot be sold by accident.
-  void add(Product product) {
+  /// Binds the cart to [businessId] when the first line is added.
+  /// Returns false (and does not mutate) when the cart already belongs
+  /// to a different business — callers should clear first.
+  bool _bindBusiness(String businessId) {
+    if (businessId.trim().isEmpty) return false;
+    if (_businessId != null && _businessId != businessId) return false;
+    _businessId = businessId;
+    return true;
+  }
+
+  void _resetIfEmpty() {
+    if (state.isEmpty) _businessId = null;
+  }
+
+  /// Adds one unit of [product] for [businessId], merging into the
+  /// existing line when present.
+  ///
+  /// Ignores inactive and out-of-stock products, caps the resulting
+  /// quantity at the product's current stock snapshot, and refuses
+  /// lines from a different business than the cart's current one.
+  void add(Product product, {required String businessId}) {
     if (!product.isActive) return;
+    if (product.stockQuantity <= 0) return;
+    if (!_bindBusiness(businessId)) return;
 
     final int index = state.indexWhere(
       (CartLine line) => line.product.id == product.id,
@@ -47,14 +77,15 @@ class CartNotifier extends Notifier<List<CartLine>> {
     }
 
     final CartLine line = state[index];
+    if (line.quantity >= product.stockQuantity) return; // Stock cap.
     state = <CartLine>[...state]
       ..[index] = line.copyWith(quantity: line.quantity + 1);
   }
 
   /// Adds [quantity] units at once, used by the stepper's plus button.
-  void addMany(Product product, int quantity) {
+  void addMany(Product product, int quantity, {required String businessId}) {
     for (int i = 0; i < quantity; i++) {
-      add(product);
+      add(product, businessId: businessId);
     }
   }
 
@@ -68,6 +99,7 @@ class CartNotifier extends Notifier<List<CartLine>> {
     final CartLine line = state[index];
     if (line.quantity <= 1) {
       state = <CartLine>[...state]..removeAt(index);
+      _resetIfEmpty();
       return;
     }
 
@@ -75,13 +107,12 @@ class CartNotifier extends Notifier<List<CartLine>> {
       ..[index] = line.copyWith(quantity: line.quantity - 1);
   }
 
-  /// Sets an absolute quantity. Values below one remove the line, which is what
-  /// the stepper's minus button needs at a quantity of one.
+  /// Sets an absolute quantity, clamped to the line's stock snapshot.
+  /// Values below one remove the line, which is what the stepper's minus
+  /// button needs at a quantity of one.
   void setQuantity(String productId, int quantity) {
     if (quantity < 1) {
-      state = state
-          .where((CartLine line) => line.product.id != productId)
-          .toList(growable: false);
+      remove(productId);
       return;
     }
 
@@ -90,17 +121,28 @@ class CartNotifier extends Notifier<List<CartLine>> {
     );
     if (index < 0) return;
 
+    final int cap = state[index].product.stockQuantity;
+    final int clamped = quantity > cap ? cap : quantity;
+    if (clamped < 1) {
+      remove(productId);
+      return;
+    }
+
     state = <CartLine>[...state]
-      ..[index] = state[index].copyWith(quantity: quantity);
+      ..[index] = state[index].copyWith(quantity: clamped);
   }
 
   void remove(String productId) {
     state = state
         .where((CartLine line) => line.product.id != productId)
         .toList(growable: false);
+    _resetIfEmpty();
   }
 
-  void clear() => state = const <CartLine>[];
+  void clear() {
+    state = const <CartLine>[];
+    _businessId = null;
+  }
 }
 
 final NotifierProvider<CartNotifier, List<CartLine>> cartProvider =
