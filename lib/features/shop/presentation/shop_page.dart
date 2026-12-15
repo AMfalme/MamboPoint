@@ -7,19 +7,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/category.dart';
 import '../../../models/product.dart';
 import '../../../core/providers/firebase_providers.dart';
+import '../../../core/utils/currency_formatter.dart';
 import '../../../core/widgets/app_snack.dart';
 import '../../../features/shop/providers/shop_providers.dart';
 import '../../../features/shop/providers/cart_provider.dart';
+import '../../auth/presentation/login_page.dart';
+import '../../auth/presentation/signup_page.dart';
+import '../../auth/providers/session_providers.dart';
 import 'shop_product_card.dart';
 import 'cart_page.dart';
-import '../../../features/auth/presentation/login_page.dart';
 
 /// Public storefront.
 ///
 /// Visitors can browse products, search, filter by category,
 /// and add products to their guest cart without authentication.
 class ShopPage extends ConsumerStatefulWidget {
-  const ShopPage({super.key});
+  const ShopPage({super.key, this.onOpenDashboard});
+
+  /// Opens the private business dashboard. Supplied by `MyApp` for the
+  /// landing page; `null` (e.g. nested previews) hides the action.
+  final VoidCallback? onOpenDashboard;
 
   @override
   ConsumerState<ShopPage> createState() => _ShopPageState();
@@ -34,6 +41,75 @@ class _ShopPageState extends ConsumerState<ShopPage> {
   void dispose() {
     _debounce?.cancel();
     super.dispose();
+  }
+
+  /// Public product details.
+  ///
+  /// Deliberately *not* the internal POS `ProductDetailsPage`: that screen
+  /// shows purchase price and margin, which must never be exposed to
+  /// shoppers. This dialog only shows storefront-safe fields.
+  void _showProductDetails(Product product) {
+    final bool inStock = product.stockQuantity > 0;
+
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Text(product.name),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  product.description?.isNotEmpty == true
+                      ? product.description!
+                      : 'No product description available.',
+                ),
+                const SizedBox(height: 16),
+                Text('Price: ${CurrencyFormatter.format(product.sellingPrice)}'),
+                const SizedBox(height: 8),
+                Text(
+                  'Availability: ${inStock ? 'In stock' : 'Out of stock'}'
+                  ' (${CurrencyFormatter.formatQuantity(product.stockQuantity)}'
+                  ' ${product.unit})',
+                ),
+                const SizedBox(height: 8),
+                Text('Category: ${product.categoryLabel}'),
+                const SizedBox(height: 8),
+                Text('SKU: ${product.sku}'),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+            if (inStock)
+              FilledButton(
+                onPressed: () {
+                  ref.read(cartProvider.notifier).addItem(
+                        productId: product.id,
+                        productName: product.name,
+                        sku: product.sku,
+                        unit: product.unit,
+                        sellingPrice: product.sellingPrice,
+                        imageUrl: product.imageUrl,
+                        stockQuantity: product.stockQuantity,
+                      );
+                  Navigator.of(dialogContext).pop();
+                  AppSnack.success(
+                    context,
+                    'Added ${product.name} to cart',
+                  );
+                },
+                child: const Text('Add to Cart'),
+              ),
+          ],
+        );
+      },
+    );
   }
 
   void _runDebouncedSearch(String query) {
@@ -67,6 +143,12 @@ class _ShopPageState extends ConsumerState<ShopPage> {
       loading: () => false,
       error: (_, __) => false,
     );
+
+    // Authorised business users get a clear way into their dashboard.
+    // Customers are shoppers only, so they keep the guest actions hidden
+    // once signed in without being offered the private area.
+    final bool showDashboard = widget.onOpenDashboard != null &&
+        isBusinessUserRole(ref.watch(currentUserRoleProvider));
 
   final List<Product> products =
     productsAsync.when(
@@ -122,8 +204,8 @@ final List<Category> categories =
             },
           ),
 
-          // Login/Register link for unauthenticated visitors.
-          if (showLogin)
+          // Sign In / Register for unauthenticated visitors.
+          if (showLogin) ...<Widget>[
             TextButton(
               onPressed: () {
                 Navigator.of(context).push(
@@ -132,7 +214,26 @@ final List<Category> categories =
                   ),
                 );
               },
-              child: const Text('Login / Register'),
+              child: const Text('Sign In'),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const SignupPage(),
+                  ),
+                );
+              },
+              child: const Text('Register'),
+            ),
+          ],
+
+          // Dashboard link for authorised business users.
+          if (showDashboard)
+            TextButton.icon(
+              onPressed: widget.onOpenDashboard,
+              icon: const Icon(Icons.dashboard_outlined, size: 18),
+              label: const Text('Dashboard'),
             ),
         ],
       ),
@@ -272,12 +373,13 @@ final List<Category> categories =
 
                   return ShopProductCard(
                     product: product,
+                    onTap: () => _showProductDetails(product),
                     onAddToCart: (product) {
                       cartNotifier.addItem(
                         productId: product.id,
                         productName: product.name,
                         sku: product.sku,
-                        unit: product.unit ?? '',
+                        unit: product.unit,
                         sellingPrice: product.sellingPrice,
                         imageUrl: product.imageUrl,
                         stockQuantity: product.stockQuantity,

@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/firebase_providers.dart';
-import '../../../features/products/data/product_repository.dart';
 import '../../../features/products/data/category_repository.dart';
+import '../../../features/products/providers/product_list_provider.dart';
 import '../../../models/product.dart';
 import '../../../models/category.dart';
 import '../data/order_repository.dart';
@@ -30,11 +30,17 @@ final shopBusinessIdProvider = Provider<String>((ref) {
 
 // Product async value provider for the shop storefront.
 final productAsyncProvider = FutureProvider<AsyncValue<List<Product>>>((ref) async {
-  final repository = ProductRepository(ref.watch(firestoreProvider));
+  // Reuse the shared ProductReader (Firestore in production, the in-memory
+  // preview reader in tests/preview) instead of constructing a repository
+  // directly, so overrides actually apply to the Shop.
+  final repository = ref.watch(productReaderProvider);
   try {
     final result = await repository.fetchProducts(
       businessId: _shopBusinessId,
-      filter: ProductFilter(),
+      // Public storefront: only active products may be read anonymously,
+      // so the query must constrain `isActive == true` server-side (this
+      // is also what the Firestore public-read rule requires).
+      filter: ProductFilter(status: ProductStatusFilter.active),
       cursor: null,
     );
     return AsyncValue.data(result.products);

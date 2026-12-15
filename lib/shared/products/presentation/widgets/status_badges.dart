@@ -32,7 +32,7 @@ class SharedProductActiveBadge extends StatelessWidget {
           fontWeight: FontWeight.w600,
           fontSize: 12,
         ),
-      );
+      ),
     );
   }
 }

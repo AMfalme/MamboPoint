@@ -66,6 +66,29 @@ final Provider<String> requireBusinessIdProvider = Provider<String>((ref) {
   return businessId;
 });
 
+/// Roles that may enter the private business area (the dashboard and the
+/// POS/inventory pages behind it).
+///
+/// Customers are storefront shoppers only: they may be signed in, but they
+/// have no business membership, so the dashboard must stay closed to them.
+/// This mirrors the membership check enforced server-side by
+/// `firestore.rules` (`roleFor(businessId)` must be non-null).
+const Set<UserRole> businessUserRoles = <UserRole>{
+  UserRole.super_admin,
+  UserRole.admin,
+  UserRole.manager,
+  UserRole.cashier,
+  UserRole.inventory_manager,
+  UserRole.staff,
+};
+
+/// Whether [role] belongs to the private business area.
+///
+/// `null` (signed out, or the profile has not loaded yet) and
+/// [UserRole.customer] are never authorised.
+bool isBusinessUserRole(UserRole? role) =>
+    role != null && businessUserRoles.contains(role);
+
 /// Checks if the current user has the specified [permission].
 final Provider<bool> hasPermissionProvider =
     Provider<bool>((ref) {

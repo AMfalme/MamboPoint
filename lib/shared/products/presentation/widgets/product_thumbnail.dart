@@ -42,7 +42,9 @@ class ProductThumbnail extends StatelessWidget {
   Widget _buildPlaceholder(BuildContext context) => Center(
     child: Icon(
       Icons.shopping_basket_outlined,
-      size: size * 0.6,
+      // The storefront passes `double.infinity` to fill its card; an icon
+      // cannot take an infinite size, so fall back to a sane default.
+      size: size.isFinite ? size * 0.6 : 48,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     ),
   );

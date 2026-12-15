@@ -1,17 +1,20 @@
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/auth/providers/auth_providers.dart';
 import '../navigation/app_destination.dart';
 import '../theme/app_colors.dart';
 import 'mambo_logo.dart';
 
-class AppSidebar extends StatefulWidget {
+class AppSidebar extends ConsumerStatefulWidget {
   const AppSidebar({
     super.key,
     this.current = AppDestination.products,
     this.collapsed = false,
     this.onToggleCollapsed,
     this.onSelect,
+    this.onLogout,
   });
 
 
@@ -20,11 +23,15 @@ class AppSidebar extends StatefulWidget {
   final VoidCallback? onToggleCollapsed;
   final ValueChanged<AppDestination>? onSelect;
 
+  /// Called after a successful sign-out. `MyApp` uses it to return to the
+  /// public Shop; when null the auth-state listener there does the same.
+  final VoidCallback? onLogout;
+
   @override
-  State<AppSidebar> createState() => _AppSidebarState();
+  ConsumerState<AppSidebar> createState() => _AppSidebarState();
 }
 
-class _AppSidebarState extends State<AppSidebar> {
+class _AppSidebarState extends ConsumerState<AppSidebar> {
   late final Set<String> _expandedGroups = <String>{
     if (widget.current == AppDestination.products ||
         widget.current == AppDestination.inventory ||
@@ -55,6 +62,27 @@ class _AppSidebarState extends State<AppSidebar> {
 
   void _selectDestination(AppDestination destination) {
     widget.onSelect?.call(destination);
+  }
+
+  /// Signs the current user out via the existing [AuthRepository].
+  ///
+  /// `MyApp` listens to the auth state and returns to the public Shop at
+  /// `/`, so no navigation happens here beyond the optional [AppSidebar.onLogout]
+  /// notification.
+  Future<void> _signOut() async {
+    try {
+      await ref.read(authRepositoryProvider).signOut();
+      widget.onLogout?.call();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to sign out. Please try again.'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   void _showPlaceholder(String label) {
@@ -248,7 +276,7 @@ class _AppSidebarState extends State<AppSidebar> {
                   label: 'Logout',
                   icon: Icons.logout_rounded,
                   foreground: const Color(0xFFB42318),
-                  onTap: () => _showPlaceholder('Logout'),
+                  onTap: _signOut,
                 ),
               ],
             ),

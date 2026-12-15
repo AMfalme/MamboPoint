@@ -48,6 +48,19 @@ class _FakeProductReader implements ProductReader {
     );
   }
 
+  @override
+  Future<void> toggleProductActive({
+    required String businessId,
+    required String productId,
+  }) async {
+    final int index = catalog.indexWhere((Product p) => p.id == productId);
+    if (index >= 0) {
+      catalog[index] = catalog[index].copyWith(
+        isActive: !catalog[index].isActive,
+      );
+    }
+  }
+
   static void _sort(List<Product> products, ProductSortOrder sort) {
     final DateTime epoch = DateTime.fromMillisecondsSinceEpoch(0);
     products.sort((Product a, Product b) {

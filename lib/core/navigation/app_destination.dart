@@ -51,6 +51,7 @@ enum AppDestination {
   shop(
     label: 'Shop',
     icon: Icons.shop_outlined,
+    requiresAuthentication: false,
   ),
   sales(
     label: 'Sales',
@@ -64,6 +65,7 @@ enum AppDestination {
   const AppDestination({
     required this.label,
     required this.icon,
+    this.requiresAuthentication = true,
   });
 
   /// Text shown in the sidebar and in tooltips when collapsed.
@@ -71,6 +73,14 @@ enum AppDestination {
 
   /// Icon displayed alongside the destination label.
   final IconData icon;
+
+  /// Whether this destination may only be shown to signed-in users.
+  ///
+  /// The public Shop is the landing page (`/`), so it is the one
+  /// destination that must stay reachable without authentication.
+  /// Every other destination is a private business page and is guarded
+  /// by `AuthGate` / `MyApp` before it is rendered.
+  final bool requiresAuthentication;
 
   /// Whether this destination is an expandable navigation group.
   bool get isGroup => children.isNotEmpty;

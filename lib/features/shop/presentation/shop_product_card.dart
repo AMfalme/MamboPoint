@@ -13,10 +13,15 @@ class ShopProductCard extends StatelessWidget {
     super.key,
     required this.product,
     required this.onAddToCart,
+    this.onTap,
   });
 
   final Product product;
   final ValueChanged<Product> onAddToCart;
+
+  /// Opens the public product details. When null the card is inert, as
+  /// before.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +31,9 @@ class ShopProductCard extends StatelessWidget {
 
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: Column(
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -157,6 +164,7 @@ class ShopProductCard extends StatelessWidget {
             ),
           ),
         ],
+        ),
       ),
     );
   }

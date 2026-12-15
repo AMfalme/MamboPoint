@@ -71,6 +71,9 @@ class _SignupPageState extends ConsumerState<SignupPage> {
       await repository.signInWithGoogle();
       if (!mounted) return;
       AppSnack.success(context, 'Signed up with Google.');
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     } on AppException catch (e) {
       if (!mounted) return;
       AppSnack.error(context, e.userMessage);
@@ -245,7 +248,7 @@ class _SignupPageState extends ConsumerState<SignupPage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const Text("Already have an account? "),
+        const Flexible(child: Text("Already have an account? ")),
         TextButton(
           onPressed: () {
             Navigator.of(context).pop();

@@ -310,7 +310,12 @@ service cloud.firestore {
           && isStr(request.resource.data.updatedBy);
       }
 
-      allow read: if isMember(businessId);
+      // Members may read every category. Unauthenticated storefront
+      // visitors may list/read only ACTIVE categories — this is what the
+      // public Shop (the landing page at `/`) needs for its filters.
+      // List queries must constrain `isActive == true` to satisfy this.
+      allow read: if isMember(businessId)
+        || resource.data.isActive == true;
 
       allow create: if canManageCategories(businessId)
         && isValidCategory()
@@ -372,7 +377,19 @@ service cloud.firestore {
       }
 
       // Every business member (including staff) may list and read products.
-      allow read: if canViewProducts(businessId);
+      //
+      // Unauthenticated storefront visitors may list/read only ACTIVE
+      // products — this powers the public Shop at `/` without exposing
+      // inactive (soft-deleted) catalogue entries. List queries must
+      // constrain `isActive == true` to satisfy this rule.
+      //
+      // NOTE (accepted trade-off): Firestore rules cannot strip fields, so
+      // an active product document is returned whole (including
+      // purchasePrice/lowStockThreshold) to anyone who knows its business
+      // id. A fully leak-free storefront needs a separate public projection
+      // collection with only storefront-safe fields.
+      allow read: if canViewProducts(businessId)
+        || resource.data.isActive == true;
 
       allow create: if canManageProducts(businessId)
         && isValidProduct()

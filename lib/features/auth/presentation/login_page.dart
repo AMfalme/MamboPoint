@@ -39,6 +39,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       );
       if (!mounted) return;
       AppSnack.success(context, 'Welcome back!');
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     } on AppException catch (e) {
       if (!mounted) return;
       AppSnack.error(context, e.userMessage);
@@ -57,6 +60,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       await repository.signInWithGoogle();
       if (!mounted) return;
       AppSnack.success(context, 'Signed in with Google.');
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     } on AppException catch (e) {
       if (!mounted) return;
       AppSnack.error(context, e.userMessage);
@@ -172,7 +178,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Text("Don't have an account? "),
+                          const Flexible(child: Text("Don't have an account? ")),
                           TextButton(
                             onPressed: () {
                               Navigator.of(context).push(

@@ -12,7 +12,9 @@ import 'core/providers/firebase_providers.dart';
 import 'core/preview/preview_data.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/auth_gate.dart';
+import 'features/auth/presentation/login_page.dart';
 import 'features/auth/providers/session_providers.dart';
+import 'features/dashboard/presentation/dashboard_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
 import 'features/products/presentation/products_page.dart';
 import 'features/products/providers/category_providers.dart';
@@ -20,7 +22,6 @@ import 'features/products/providers/product_list_provider.dart';
 import 'features/shop/presentation/shop_page.dart';
 import 'firebase_options.dart';
 import 'models/category.dart';
-import 'models/user_role.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
@@ -83,27 +84,14 @@ Future<void> testFirestore() async {
   }
 }
 
+/// The destination shown when the app loads (`/`), on browser refresh and
+/// after logging out.
+///
+/// The Shop is the public landing page, so *everyone* starts there —
+/// signed out, signed in as a business user, or signed in as a customer.
+/// Authorised business users reach their dashboard through the explicit
+/// "Dashboard" action on the Shop, never through an automatic redirect.
 AppDestination initialDestinationForUser(User? user, WidgetRef ref) {
-  if (user == null) {
-    return AppDestination.shop;
-  }
-  final role = ref.watch(currentUserRoleProvider);
-  if (role == UserRole.super_admin ||
-      role == UserRole.admin) {
-    return AppDestination.dashboard;
-  }
-  if (role == UserRole.manager) {
-    return AppDestination.dashboard;
-  }
-  if (role == UserRole.cashier) {
-    return AppDestination.shop;
-  }
-  if (role == UserRole.inventory_manager) {
-    return AppDestination.shop;
-  }
-  if (role == UserRole.customer) {
-    return AppDestination.shop;
-  }
   return AppDestination.shop;
 }
 
@@ -119,11 +107,34 @@ class MyApp extends ConsumerStatefulWidget {
 }
 
 class _MyAppState extends ConsumerState<MyApp> {
-  AppDestination _currentDestination = AppDestination.products;
-  User? _lastUser;
+  /// The Shop is the public landing page, so it is always the initial
+  /// destination — for signed-out visitors and signed-in users alike.
+  AppDestination _currentDestination = AppDestination.shop;
 
-  /// Handles navigation selections from the global sidebar.
+  final GlobalKey<NavigatorState> _navigatorKey =
+      GlobalKey<NavigatorState>();
+
+  ProviderSubscription<AsyncValue<User?>>? _authSubscription;
+
+  /// Whether the signed-in user may enter the private business area.
+  bool get _isBusinessUser =>
+      isBusinessUserRole(ref.read(currentUserRoleProvider));
+
+  /// Handles navigation selections from the global sidebar and from the
+  /// Shop's "Dashboard" action.
+  ///
+  /// Private destinations are refused while signed out (or signed in as a
+  /// customer): the user is sent to sign in instead of seeing a private
+  /// page. `AuthGate` applies the same check again before rendering, and
+  /// `firestore.rules` remains the server-side authority.
   void _selectDestination(AppDestination destination) {
+    if (destination.requiresAuthentication && !_isBusinessUser) {
+      _navigatorKey.currentState?.push(
+        MaterialPageRoute<void>(builder: (_) => const LoginPage()),
+      );
+      return;
+    }
+
     setState(() {
       _currentDestination = destination;
     });
@@ -133,7 +144,13 @@ class _MyAppState extends ConsumerState<MyApp> {
   Widget _buildCurrentPage() {
     switch (_currentDestination) {
       case AppDestination.shop:
-        return const ShopPage();
+        return ShopPage(
+          onOpenDashboard: () =>
+              _selectDestination(AppDestination.dashboard),
+        );
+
+      case AppDestination.dashboard:
+        return const DashboardPage();
 
       case AppDestination.products:
         return const ProductsPage();
@@ -154,47 +171,65 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
-  }
+    _currentDestination = AppDestination.shop;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Set initial destination based on user role
-    // authStateChangesProvider returns AsyncValue, so we handle the data state
-    final maybeUser = ref.watch(authStateChangesProvider).value;
-    if (maybeUser != null) {
-      setState(() {
-        _currentDestination = initialDestinationForUser(maybeUser, ref);
-      });
-    } else if (maybeUser == null) {
-      setState(() {
-        _currentDestination = AppDestination.shop;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Consumer(
-      builder: (context, ref, child) {
-        return MaterialApp(
-          title: 'Mambo Point',
-          theme: AppTheme.light(),
-          home: AuthGate(
-            child: AppShell(
-              currentDestination: _currentDestination,
-              onDestinationSelected: _selectDestination,
-              child: _buildCurrentPage(),
-            ),
-          ),
-        );
+    // Logging out returns to the public Shop at `/`. Listening (rather
+    // than watching in didChangeDependencies) also covers sign-out from
+    // anywhere in the app, not just on the first frame.
+    _authSubscription = ref.listenManual<AsyncValue<User?>>(
+      authStateChangesProvider.select((AsyncValue<User?> value) => value),
+      (AsyncValue<User?>? previous, AsyncValue<User?> next) {
+        if (next is AsyncData<User?> && next.value == null) {
+          _resetToShop();
+        }
       },
     );
   }
 
-  bool _isSuperAdminOrAdmin(WidgetRef ref) {
-    final role = ref.watch(currentUserRoleProvider);
-    return role != null &&
-        (role == UserRole.super_admin || role == UserRole.admin);
+  @override
+  void dispose() {
+    _authSubscription?.close();
+    super.dispose();
+  }
+
+  void _resetToShop() {
+    // Clear any pushed routes (e.g. a LoginPage pushed over the Shop) so
+    // the user lands back on the public storefront.
+    _navigatorKey.currentState?.popUntil((Route<dynamic> route) => route.isFirst);
+
+    if (!mounted) return;
+    setState(() {
+      _currentDestination = AppDestination.shop;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isPublicDestination =
+        !_currentDestination.requiresAuthentication;
+
+    return Consumer(
+      builder: (context, ref, child) {
+        return MaterialApp(
+          navigatorKey: _navigatorKey,
+          title: 'Mambo Point',
+          theme: AppTheme.light(),
+          // The public Shop renders bare (its own AppBar, guest cart and
+          // Sign In / Register actions) — no POS sidebar for visitors.
+          // Private destinations render inside the shared AppShell and are
+          // gated by AuthGate.
+          home: isPublicDestination
+              ? _buildCurrentPage()
+              : AuthGate(
+                  destination: _currentDestination,
+                  child: AppShell(
+                    currentDestination: _currentDestination,
+                    onDestinationSelected: _selectDestination,
+                    child: _buildCurrentPage(),
+                  ),
+                ),
+        );
+      },
+    );
   }
 }
