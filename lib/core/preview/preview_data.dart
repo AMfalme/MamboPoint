@@ -57,6 +57,27 @@ class PreviewProductReader implements ProductReader {
   }
 
   @override
+  Future<List<Product>> fetchPublicProducts({
+    String? categoryId,
+    int limit = 200,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    final List<Product> visible = _products
+        .where((Product p) => p.isPubliclyVisible)
+        .where(
+          (Product p) =>
+              categoryId == null ||
+              categoryId.isEmpty ||
+              p.categoryId == categoryId,
+        )
+        .toList(growable: false)
+      ..sort(
+        (Product a, Product b) => a.nameLower.compareTo(b.nameLower),
+      );
+    return List<Product>.unmodifiable(visible.take(limit));
+  }
+
+  @override
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
@@ -141,6 +162,7 @@ class PreviewCatalog {
         stockQuantity: 45,
         lowStockThreshold: 10,
         isActive: true,
+        isPublic: true,
         createdAt: now,
         updatedAt: now,
       ),
@@ -156,6 +178,7 @@ class PreviewCatalog {
         stockQuantity: 8,
         lowStockThreshold: 10,
         isActive: true,
+        isPublic: true,
         createdAt: now,
         updatedAt: now,
       ),
@@ -172,6 +195,7 @@ class PreviewCatalog {
         stockQuantity: 0,
         lowStockThreshold: 12,
         isActive: true,
+        isPublic: true,
         createdAt: now,
         updatedAt: now,
       ),
@@ -187,6 +211,7 @@ class PreviewCatalog {
         stockQuantity: 60,
         lowStockThreshold: 15,
         isActive: true,
+        isPublic: true,
         createdAt: now,
         updatedAt: now,
       ),

@@ -576,6 +576,8 @@ service cloud.firestore {
 
       function isValidProduct() {
         return request.resource.data.id == productId
+          && request.resource.data.businessId == businessId
+          && request.resource.data.ownerId == businessData(businessId).ownerId
           && isValidName(request.resource.data.name)
           && isStr(request.resource.data.nameLower)
           && request.resource.data.nameLower == request.resource.data.name.lower()
@@ -607,6 +609,7 @@ service cloud.firestore {
           && isQuantity(request.resource.data.stockQuantity)
           && isQuantity(request.resource.data.lowStockThreshold)
           && isBool(request.resource.data.isActive)
+          && isBool(request.resource.data.isPublic)
           && isTimestamp(request.resource.data.createdAt)
           && isTimestamp(request.resource.data.updatedAt)
           && isStr(request.resource.data.createdBy)
@@ -615,18 +618,22 @@ service cloud.firestore {
 
       // Every business member (including staff) may list and read products.
       //
-      // Unauthenticated storefront visitors may list/read only ACTIVE
-      // products — this powers the public Shop at `/` without exposing
-      // inactive (soft-deleted) catalogue entries. List queries must
-      // constrain `isActive == true` to satisfy this rule.
+      // Public storefront (collection-group): anyone may list/read only
+      // products that are ACTIVE *and* explicitly marked public
+      // (`isPublic == true`). Queries must constrain both fields
+      // server-side. Note collection-group reads evaluate this rule per
+      // document, so the public branch only ever matches documents that
+      // satisfy both flags.
       //
-      // NOTE (accepted trade-off): Firestore rules cannot strip fields, so
-      // an active product document is returned whole (including
-      // purchasePrice/lowStockThreshold) to anyone who knows its business
-      // id. A fully leak-free storefront needs a separate public projection
-      // collection with only storefront-safe fields.
+      // NOTE (accepted trade-off, approved for this step): Firestore
+      // rules cannot strip fields, so a publicly-visible product
+      // document is returned whole (including purchasePrice /
+      // lowStockThreshold) to anyone who can query it. A leak-free
+      // storefront needs a separate public projection collection with
+      // only storefront-safe fields.
       allow read: if canViewProducts(businessId)
-        || resource.data.isActive == true;
+        || (resource.data.isActive == true
+            && resource.data.get('isPublic', false) == true);
 
       allow create: if canManageProducts(businessId)
         && isValidProduct()
@@ -662,6 +669,9 @@ service cloud.firestore {
           && unchanged('imageHeight')
           && unchanged('imageResourceType')
           && unchanged('isActive')
+          && unchanged('isPublic')
+          && unchanged('businessId')
+          && unchanged('ownerId')
           && unchanged('createdAt')
           && unchanged('createdBy')
           && request.resource.data.updatedBy == uid()
@@ -676,6 +686,8 @@ service cloud.firestore {
           && isValidProduct()
           && unchanged('createdAt')
           && unchanged('createdBy')
+          && unchanged('businessId')
+          && unchanged('ownerId')
           && request.resource.data.updatedBy == uid())
         || isStockDecreaseOnly();
 

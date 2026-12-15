@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:ui' show Size;
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -20,6 +21,7 @@ import 'package:mambopoint/features/products/data/product_reader.dart';
 import 'package:mambopoint/features/products/domain/product_filter.dart';
 import 'package:mambopoint/features/products/providers/product_list_provider.dart';
 import 'package:mambopoint/main.dart';
+import 'package:mambopoint/models/product.dart';
 
 /// A reader that always fails, so the Shop error state (not a crash and
 /// not a login redirect) is what gets exercised.
@@ -29,6 +31,14 @@ class _FailingReader implements ProductReader {
     required String businessId,
     required ProductFilter filter,
     Object? cursor,
+    int limit = 50,
+  }) async {
+    throw StateError('simulated unloadable catalogue');
+  }
+
+  @override
+  Future<List<Product>> fetchPublicProducts({
+    String? categoryId,
     int limit = 50,
   }) async {
     throw StateError('simulated unloadable catalogue');
@@ -80,15 +90,16 @@ void main() {
     expect(find.text('Products'), findsNothing);
   });
 
-  testWidgets('Shop public reads are constrained to active products', (
+  testWidgets('Shop reads the cross-business public catalogue', (
     WidgetTester tester,
   ) async {
-    ProductFilter? seenFilter;
+    bool publicFetched = false;
+    bool dashboardFetched = false;
 
-    // Records the filter the Shop actually queries with.
-    final capturingReader = _CapturingReader((ProductFilter filter) {
-      seenFilter = filter;
-    });
+    final capturingReader = _CapturingReader(
+      onPublicFetch: () => publicFetched = true,
+      onDashboardFetch: () => dashboardFetched = true,
+    );
 
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
@@ -110,19 +121,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(seenFilter, isNotNull);
-    // The public Firestore rule only permits anonymous reads of active
-    // products, so the storefront query must say so server-side.
-    expect(seenFilter!.status, ProductStatusFilter.active);
+    // The storefront must use the public catalogue entry point (active +
+    // public, across businesses), never the tenant-scoped dashboard read.
+    expect(publicFetched, isTrue);
+    expect(dashboardFetched, isFalse);
     expect(AppTheme.light(), isNotNull);
   });
 }
 
-/// Reader that records the last filter it was asked with.
+/// Reader that records which catalogue entry point the Shop used.
 class _CapturingReader implements ProductReader {
-  _CapturingReader(this.onFetch);
+  _CapturingReader({required this.onPublicFetch, required this.onDashboardFetch});
 
-  final void Function(ProductFilter filter) onFetch;
+  final VoidCallback onPublicFetch;
+  final VoidCallback onDashboardFetch;
 
   @override
   Future<ProductQueryResult> fetchProducts({
@@ -131,8 +143,17 @@ class _CapturingReader implements ProductReader {
     Object? cursor,
     int limit = 50,
   }) async {
-    onFetch(filter);
+    onDashboardFetch();
     return ProductQueryResult.empty;
+  }
+
+  @override
+  Future<List<Product>> fetchPublicProducts({
+    String? categoryId,
+    int limit = 50,
+  }) async {
+    onPublicFetch();
+    return const <Product>[];
   }
 
   @override

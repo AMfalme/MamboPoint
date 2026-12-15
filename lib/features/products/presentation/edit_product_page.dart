@@ -52,6 +52,7 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
   List<String> _availableCategoryNames = [];
 
   bool _isActive = true;
+  bool _isPublic = false;
   bool _isSaving = false;
   bool _isLoadingCategories = true;
 
@@ -98,6 +99,7 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
         : [];
 
     _isActive = product.isActive;
+    _isPublic = product.isPublic;
   }
 
   @override
@@ -231,6 +233,8 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
       // null; otherwise keep the existing image untouched.
       final Product updatedProduct = Product(
         id: original.id,
+        businessId: businessId,
+        ownerId: original.ownerId,
         name: _nameController.text.trim(),
         sku: _skuController.text.trim(),
         barcode: _barcodeController.text.trim().isNotEmpty
@@ -265,6 +269,7 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
             ? upload.resourceType
             : (_imageRemoved ? null : original.imageResourceType),
         isActive: _isActive,
+        isPublic: _isPublic,
         createdAt: original.createdAt,
         updatedAt: original.updatedAt,
         createdBy: original.createdBy,
@@ -626,18 +631,35 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
   }
 
   Widget _buildAvailabilitySection() {
-    return SwitchListTile(
-      contentPadding: EdgeInsets.zero,
-      title: const Text('Product Availability'),
-      subtitle: Text(
-        _isActive
-            ? 'This product is active and available.'
-            : 'This product is inactive.',
-      ),
-      value: _isActive,
-      onChanged: (value) {
-        setState(() => _isActive = value);
-      },
+    return Column(
+      children: <Widget>[
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Product Availability'),
+          subtitle: Text(
+            _isActive
+                ? 'This product is active and available.'
+                : 'This product is inactive.',
+          ),
+          value: _isActive,
+          onChanged: (value) {
+            setState(() => _isActive = value);
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Show in Public Shop'),
+          subtitle: Text(
+            _isPublic
+                ? 'Listed in the public storefront catalogue.'
+                : 'Not listed in the public storefront.',
+          ),
+          value: _isPublic,
+          onChanged: (value) {
+            setState(() => _isPublic = value);
+          },
+        ),
+      ],
     );
   }
 

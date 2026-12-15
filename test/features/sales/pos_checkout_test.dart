@@ -74,6 +74,9 @@ class _CatalogueReader implements ProductReader {
   }
 
   @override
+  @override
+  Future<List<Product>> fetchPublicProducts({String? categoryId, int limit = 50}) async =>
+      throw StateError('not used in this test');
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,

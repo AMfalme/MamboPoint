@@ -42,6 +42,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
   List<String> _availableCategoryNames = [];
 
   bool _isActive = true;
+  bool _isPublic = false;
   bool _isLoadingCategories = true;
   bool _isSaving = false;
 
@@ -178,6 +179,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         imageHeight: upload?.height,
         imageResourceType: upload?.resourceType,
         isActive: _isActive,
+        isPublic: _isPublic,
         nameTokens: buildNameTokens(_nameController.text.trim()),
       );
 
@@ -434,6 +436,20 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
               value: _isActive,
               onChanged: (value) {
                 setState(() => _isActive = value);
+              },
+            ),
+
+            const SizedBox(height: 8),
+
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Show in Public Shop'),
+              subtitle: const Text(
+                'List this product in the public storefront catalogue.',
+              ),
+              value: _isPublic,
+              onChanged: (value) {
+                setState(() => _isPublic = value);
               },
             ),
           ],

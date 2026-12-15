@@ -51,13 +51,20 @@ enum UserRole {
     UserRole.customer => false,
   };
 
-  /// Owner, Admin, Manager, and cashier can manage products. Inventory manager
-  /// has limited product rights. Staff is read-only.
+  /// Whether this role may create/edit/deactivate products.
+  ///
+  /// Mirrors `canManageProducts` in `firestore.rules` **exactly**
+  /// (`owner`, `admin`, `manager`). Cashiers may sell (see
+  /// `sellerRoles`) and inventory managers/staff are read-only for
+  /// products — the UI must not offer product writes the server will
+  /// always deny.
   bool get isManagerial => switch (this) {
-    UserRole.owner || UserRole.super_admin || UserRole.admin || UserRole.manager => true,
-    UserRole.cashier => true,
-    UserRole.inventory_manager => true,
-    UserRole.staff || UserRole.customer => false,
+    UserRole.owner || UserRole.admin || UserRole.manager => true,
+    UserRole.super_admin ||
+    UserRole.cashier ||
+    UserRole.inventory_manager ||
+    UserRole.staff ||
+    UserRole.customer => false,
   };
 
   /// Mirrors `canViewProducts` in firestore.rules: every role may view.

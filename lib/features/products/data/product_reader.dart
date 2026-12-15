@@ -62,4 +62,14 @@ abstract interface class ProductReader {
     required String productId,
     required String updatedBy,
   });
+
+  /// Public Shop catalogue: active, publicly-visible products across
+  /// **all** businesses (collection-group read), optionally narrowed to
+  /// one [categoryId].
+  ///
+  /// Deliberately separate from [fetchProducts]: the dashboard reads one
+  /// business's catalogue with its membership; the storefront reads the
+  /// cross-business public catalogue with the public rules
+  /// (`isActive == true && isPublic == true`).
+  Future<List<Product>> fetchPublicProducts({String? categoryId, int limit});
 }

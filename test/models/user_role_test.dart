@@ -35,11 +35,17 @@ void main() {
       }
     });
 
-    test('super_admin and admin manage products', () {
-      expect(UserRole.super_admin.canManageProducts, isTrue);
+    test('only owner, admin and manager manage products (rules parity)', () {
+      // firestore.rules `canManageProducts` = ['owner','admin','manager'].
+      // The client must not offer writes the server always denies.
+      expect(UserRole.owner.canManageProducts, isTrue);
       expect(UserRole.admin.canManageProducts, isTrue);
       expect(UserRole.manager.canManageProducts, isTrue);
+      expect(UserRole.super_admin.canManageProducts, isFalse);
+      expect(UserRole.cashier.canManageProducts, isFalse);
+      expect(UserRole.inventory_manager.canManageProducts, isFalse);
       expect(UserRole.staff.canManageProducts, isFalse);
+      expect(UserRole.customer.canManageProducts, isFalse);
     });
 
     test('staff cannot deactivate or manage categories', () {

@@ -20,9 +20,16 @@ class ProductQueryLimits {
 ///
 /// Handles both reading and writing products.
 class ProductRepository implements ProductReader, ProductWriter {
-  ProductRepository(this._firestore);
+  ProductRepository(
+    this._firestore, {
+    Future<void> Function(String publicId)? imageDeleter,
+  }) : _imageDeleter = imageDeleter;
 
   final FirebaseFirestore _firestore;
+
+  /// Best-effort Cloudinary asset deletion (trusted backend callback).
+  /// Null in the default provider wiring: cleanup becomes a no-op.
+  final Future<void> Function(String publicId)? _imageDeleter;
 
   CollectionReference<Map<String, dynamic>> _productsRef(
     String businessId,
@@ -52,9 +59,16 @@ class ProductRepository implements ProductReader, ProductWriter {
       final DocumentReference<Map<String, dynamic>> productRef =
           _productsRef(businessId).doc();
 
+      // Ownership is derived from the business document (ownerId), never
+      // from the payload: staff create products *for* the business.
+      final String ownerId = await _requireBusinessOwnerId(businessId);
+
       await productRef.set(
         product.toCreateMap(
           uid: createdBy,
+          documentId: productRef.id,
+          businessId: businessId,
+          ownerId: ownerId,
           serverTimestamp: FieldValue.serverTimestamp(),
         ),
       );
@@ -114,11 +128,32 @@ class ProductRepository implements ProductReader, ProductWriter {
         throw const NotFoundException();
       }
 
-      await productRef.update(
-        product.toUpdateMap(
-          uid: updatedBy,
-          serverTimestamp: FieldValue.serverTimestamp(),
-        ),
+      // Ownership is frozen: stamp the stored values back (and let the
+      // rules reject any rewrite). Legacy documents without the fields
+      // are migrated to the business-derived owner on first edit.
+      final Product stored = Product.fromDocument(existing);
+      final String ownerId = stored.ownerId.isNotEmpty
+          ? stored.ownerId
+          : await _requireBusinessOwnerId(businessId);
+
+      final Map<String, dynamic> payload = product.toUpdateMap(
+        uid: updatedBy,
+        businessId: businessId,
+        ownerId: ownerId,
+        serverTimestamp: FieldValue.serverTimestamp(),
+      );
+
+      // Full-document update (set without merge) so every field —
+      // including legacy-missing businessId/ownerId/isPublic — is
+      // presented to isValidProduct() for validation.
+      await productRef.set(payload);
+
+      // Best-effort Cloudinary cleanup when the image was replaced or
+      // removed. Never fails the edit: asset deletion needs the trusted
+      // backend and is safely skipped when unconfigured.
+      await _deleteReplacedCloudinaryImage(
+        previousPublicId: stored.imagePublicId,
+        nextPublicId: payload['imagePublicId'] as String?,
       );
     } on AppException {
       rethrow;
@@ -172,11 +207,33 @@ class ProductRepository implements ProductReader, ProductWriter {
       final Product current = Product.fromDocument(existing);
       if (!current.isActive) return; // Already deleted/inactive.
 
-      await productRef.update(<String, dynamic>{
-        'isActive': false,
-        'updatedAt': FieldValue.serverTimestamp(),
-        'updatedBy': updatedBy,
-      });
+      // Full-document write (not a partial update) so the rules validate
+      // the complete shape, including legacy-missing ownership fields.
+      final String ownerId = current.ownerId.isNotEmpty
+          ? current.ownerId
+          : await _requireBusinessOwnerId(businessId);
+
+      await productRef.set(
+        current
+            .copyWith(
+              businessId: businessId,
+              ownerId: ownerId,
+              isActive: false,
+            )
+            .toUpdateMap(
+              uid: updatedBy,
+              businessId: businessId,
+              ownerId: ownerId,
+              serverTimestamp: FieldValue.serverTimestamp(),
+            ),
+      );
+
+      // Best-effort Cloudinary cleanup (see updateProduct).
+      await _deleteReplacedCloudinaryImage(
+        previousPublicId: current.imagePublicId,
+        nextPublicId: current.imagePublicId,
+        forceDelete: true,
+      );
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
@@ -198,6 +255,65 @@ class ProductRepository implements ProductReader, ProductWriter {
       throw const AppException(
         userMessage: ErrorMessages.sessionExpired,
         code: 'no-session',
+      );
+    }
+  }
+
+  /// Reads the business document and returns its `ownerId`.
+  ///
+  /// Product ownership is derived here (and re-derived by the rules from
+  /// the same document), never taken from client payloads.
+  Future<String> _requireBusinessOwnerId(String businessId) async {
+    final DocumentSnapshot<Map<String, dynamic>> businessDoc = await _firestore
+        .collection(FirestorePaths.businessesCollection)
+        .doc(businessId)
+        .get();
+    if (!businessDoc.exists) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+        technicalMessage: 'Business document missing for product write',
+      );
+    }
+    final String ownerId =
+        (businessDoc.data()?['ownerId'] as String? ?? '').trim();
+    if (ownerId.isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+        technicalMessage: 'Business ownerId missing for product write',
+      );
+    }
+    return ownerId;
+  }
+
+  /// Best-effort deletion of a replaced/removed Cloudinary asset.
+  ///
+  /// Goes through the trusted-backend callback in [CloudinaryService]:
+  /// when no deletion backend is configured it throws
+  /// `deletion-not-configured` *before* any network call, which we treat
+  /// as a successful no-op. Firestore metadata is already authoritative
+  /// by the time this runs, so failures never fail the product write.
+  /// [forceDelete] deletes even when the public id is unchanged (the
+  /// soft-delete path, where the product leaves sale but keeps its
+  /// image reference for potential reactivation — see call site).
+  Future<void> _deleteReplacedCloudinaryImage({
+    required String? previousPublicId,
+    required String? nextPublicId,
+    bool forceDelete = false,
+  }) async {
+    final String previous = (previousPublicId ?? '').trim();
+    if (previous.isEmpty) return;
+    if (!forceDelete && previous == (nextPublicId ?? '').trim()) return;
+
+    try {
+      await _imageDeleter?.call(previous);
+    } catch (error, stackTrace) {
+      logError(
+        error,
+        stackTrace,
+        context: 'ProductRepository.deleteReplacedCloudinaryImage',
+        data: <String, Object?>{'publicId': previous},
       );
     }
   }
@@ -262,11 +378,73 @@ class ProductRepository implements ProductReader, ProductWriter {
 
     if (product == null) throw const NotFoundException();
 
-    await _productsRef(businessId).doc(productId).update(<String, dynamic>{
-      'isActive': !product.isActive,
-      'updatedAt': FieldValue.serverTimestamp(),
-      'updatedBy': updatedBy,
-    });
+    final String ownerId = product.ownerId.isNotEmpty
+        ? product.ownerId
+        : await _requireBusinessOwnerId(businessId);
+
+    await _productsRef(businessId).doc(productId).set(
+          product
+              .copyWith(
+                businessId: businessId,
+                ownerId: ownerId,
+                isActive: !product.isActive,
+              )
+              .toUpdateMap(
+                uid: updatedBy,
+                businessId: businessId,
+                ownerId: ownerId,
+                serverTimestamp: FieldValue.serverTimestamp(),
+              ),
+        );
+  }
+
+  /// Public Shop catalogue across all businesses.
+  ///
+  /// Collection-group query constrained server-side to
+  /// `isActive == true && isPublic == true` (the public read rule), with
+  /// an optional single-category equality filter. Results are ordered by
+  /// name in memory; the collection-group index on
+  /// `(isActive, isPublic, categoryId)` serves the filter.
+  @override
+  Future<List<Product>> fetchPublicProducts({
+    String? categoryId,
+    int limit = ProductQueryLimits.searchCombinedLimit,
+  }) async {
+    try {
+      Query<Map<String, dynamic>> query = _firestore
+          .collectionGroup(FirestorePaths.productsCollection)
+          .where('isActive', isEqualTo: true)
+          .where('isPublic', isEqualTo: true);
+
+      if (categoryId != null && categoryId.isNotEmpty) {
+        query = query.where('categoryId', isEqualTo: categoryId);
+      }
+
+      final QuerySnapshot<Map<String, dynamic>> snapshot =
+          await query.limit(limit).get();
+
+      final List<Product> products = snapshot.docs
+          .map(Product.fromDocument)
+          .where((Product p) => p.isPubliclyVisible)
+          .toList(growable: false);
+
+      products.sort(
+        (Product a, Product b) => a.nameLower.compareTo(b.nameLower),
+      );
+      return List<Product>.unmodifiable(products);
+    } on AppException {
+      rethrow;
+    } catch (error, stackTrace) {
+      logError(
+        error,
+        stackTrace,
+        context: 'ProductRepository.fetchPublicProducts',
+      );
+      throw mapError(
+        error,
+        fallbackMessage: ErrorMessages.loadProducts,
+      );
+    }
   }
 
   /// Watches a single product.

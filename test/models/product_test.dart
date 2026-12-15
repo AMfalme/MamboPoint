@@ -99,6 +99,8 @@ void main() {
       final Map<String, dynamic> map = tomatoes.toMap();
       const List<String> requiredKeys = <String>[
         'id',
+        'businessId',
+        'ownerId',
         'name',
         'nameLower',
         'nameTokens',
@@ -115,6 +117,7 @@ void main() {
         'lowStockThreshold',
         'imageUrl',
         'isActive',
+        'isPublic',
         'createdBy',
         'updatedBy',
       ];
@@ -129,24 +132,60 @@ void main() {
       expect(map['nameTokens'], contains('tom'));
     });
 
-    test('toCreateMap stamps audit fields with the acting user', () {
+    test('toCreateMap stamps audit + generated id + ownership', () {
       final Map<String, dynamic> map = tomatoes.toCreateMap(
-        uid: 'u1',
+        uid: 'staff-1',
+        documentId: 'generated-id',
+        businessId: 'biz-1',
+        ownerId: 'owner-1',
         serverTimestamp: FieldValue.serverTimestamp(),
       );
-      expect(map['createdBy'], 'u1');
-      expect(map['updatedBy'], 'u1');
+      expect(map['createdBy'], 'staff-1');
+      expect(map['updatedBy'], 'staff-1');
       expect(map['createdAt'], isA<FieldValue>());
+      // The generated document id — the exact mismatch that made every
+      // create fail isValidProduct's `data.id == productId` check.
+      expect(map['id'], 'generated-id');
+      expect(map['businessId'], 'biz-1');
+      expect(map['ownerId'], 'owner-1');
     });
 
-    test('toUpdateMap never rewrites createdAt/createdBy', () {
+    test('toUpdateMap never rewrites createdAt/createdBy, stamps ownership', () {
       final Map<String, dynamic> map = tomatoes.toUpdateMap(
         uid: 'u2',
+        businessId: 'biz-1',
+        ownerId: 'owner-1',
         serverTimestamp: FieldValue.serverTimestamp(),
       );
       expect(map.containsKey('createdAt'), isFalse);
       expect(map.containsKey('createdBy'), isFalse);
       expect(map['updatedBy'], 'u2');
+      expect(map['businessId'], 'biz-1');
+      expect(map['ownerId'], 'owner-1');
+    });
+
+    test('legacy documents without ownership/public fields still parse', () {
+      final Product legacy = Product.fromMap('old-1', <String, dynamic>{
+        'id': 'old-1',
+        'name': 'Legacy Product',
+        'sku': 'LEG-001',
+        'isActive': true,
+        // no businessId / ownerId / isPublic
+      });
+      expect(legacy.businessId, '');
+      expect(legacy.ownerId, '');
+      expect(legacy.isPublic, isFalse);
+      expect(legacy.isPubliclyVisible, isFalse);
+    });
+
+    test('isPubliclyVisible requires active and public', () {
+      expect(tomatoes.isPubliclyVisible, isFalse); // default isPublic=false
+      final Product visible = tomatoes.copyWith(isPublic: true);
+      expect(visible.isPubliclyVisible, isTrue);
+      expect(
+        visible.copyWith(isActive: false).isPubliclyVisible,
+        isFalse,
+      );
     });
 
     test('skuForSequence zero pads the generated SKU', () {

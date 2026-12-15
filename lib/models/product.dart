@@ -35,6 +35,8 @@ class Product {
     required this.id,
     required this.name,
     required this.sku,
+    this.businessId = '',
+    this.ownerId = '',
     this.barcode,
     this.categoryId,
     this.categoryName,
@@ -51,6 +53,7 @@ class Product {
     this.imageHeight,
     this.imageResourceType,
     this.isActive = true,
+    this.isPublic = false,
     this.createdAt,
     this.updatedAt,
     this.createdBy,
@@ -59,6 +62,19 @@ class Product {
   });
 
   final String id;
+
+  /// Owning business. Mirrors the `businesses/{businessId}` path segment;
+  /// the security rules require it to equal the path on every write, so a
+  /// document can never be spoofed into another tenant. Empty on legacy
+  /// documents written before this field existed.
+  final String businessId;
+
+  /// UID of the business owner (the business document's `ownerId`).
+  ///
+  /// Deliberately *not* the acting user: staff edits keep the original
+  /// business owner here. The rules derive the expected value from the
+  /// business document and freeze it on update.
+  final String ownerId;
 
   /// Display name, required (spec section 5.1).
   final String name;
@@ -118,6 +134,12 @@ class Product {
   /// (spec section 9).
   final bool isActive;
 
+  /// Whether an active product may appear in the public Shop catalogue
+  /// (collection-group read). Defaults to false: creating a product
+  /// never publishes it implicitly. Legacy documents without the field
+  /// read as non-public.
+  final bool isPublic;
+
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final String? createdBy;
@@ -158,6 +180,9 @@ class Product {
   /// (spec section 7).
   bool get isBelowCost => sellingPrice < purchasePrice;
 
+  /// Whether an active product may be shown in the public Shop.
+  bool get isPubliclyVisible => isActive && isPublic;
+
   bool get hasImage => (imageUrl ?? '').trim().isNotEmpty;
 
   /// Whether the product has a Cloudinary-managed image with a public id.
@@ -185,6 +210,8 @@ class Product {
 
   factory Product.fromMap(String id, Map<String, dynamic> map) => Product(
     id: trimmedOrNull(map['id']) ?? id,
+    businessId: stringOrEmpty(map['businessId']),
+    ownerId: stringOrEmpty(map['ownerId']),
     name: stringOrEmpty(map['name']),
     sku: stringOrEmpty(map['sku']),
     barcode: trimmedOrNull(map['barcode']),
@@ -203,6 +230,7 @@ class Product {
     imageHeight: map['imageHeight'] is int ? map['imageHeight'] as int : null,
     imageResourceType: trimmedOrNull(map['imageResourceType']),
     isActive: boolFrom(map['isActive'], fallback: true),
+    isPublic: boolFrom(map['isPublic'], fallback: false),
     createdAt: dateTimeFromFirestore(map['createdAt']),
     updatedAt: dateTimeFromFirestore(map['updatedAt']),
     createdBy: trimmedOrNull(map['createdBy']),
@@ -226,6 +254,8 @@ class Product {
   /// rules to validate.
   Map<String, dynamic> toMap() => <String, dynamic>{
     'id': id,
+    'businessId': businessId,
+    'ownerId': ownerId,
     'name': name,
     'nameLower': nameLower,
     'nameTokens': nameTokens.isEmpty ? buildNameTokens(name) : nameTokens,
@@ -247,6 +277,7 @@ class Product {
     'imageHeight': imageHeight,
     'imageResourceType': imageResourceType,
     'isActive': isActive,
+    'isPublic': isPublic,
     'createdAt': timestampFromFirestore(createdAt),
     'updatedAt': timestampFromFirestore(updatedAt),
     'createdBy': createdBy ?? '',
@@ -255,11 +286,23 @@ class Product {
 
   /// Payload for `set()` on a new document. Audit fields are stamped with the
   /// server timestamp and the acting user so they cannot be spoofed.
+  ///
+  /// [documentId], [businessId] and [ownerId] are stamped from the
+  /// authorized write context (generated id + path business + business
+  /// document owner) — never from form state — so `data.id == productId`,
+  /// `data.businessId == businessId` and the owner derivation all hold
+  /// under `firestore.rules`.
   Map<String, dynamic> toCreateMap({
     required String uid,
+    required String documentId,
+    required String businessId,
+    required String ownerId,
     required FieldValue serverTimestamp,
   }) => <String, dynamic>{
     ...toMap(),
+    'id': documentId,
+    'businessId': businessId,
+    'ownerId': ownerId,
     'createdAt': serverTimestamp,
     'updatedAt': serverTimestamp,
     'createdBy': uid,
@@ -269,8 +312,13 @@ class Product {
   /// Payload for `update()` on an existing document. `createdAt`/`createdBy`
   /// are omitted so they survive the merge untouched, which is also what the
   /// security rules require.
+  ///
+  /// [businessId]/[ownerId] are stamped from the authorized context and
+  /// must equal the stored values; the rules freeze both fields.
   Map<String, dynamic> toUpdateMap({
     required String uid,
+    required String businessId,
+    required String ownerId,
     required FieldValue serverTimestamp,
   }) {
     final Map<String, dynamic> data = toMap()
@@ -278,6 +326,8 @@ class Product {
       ..remove('createdBy');
     return <String, dynamic>{
       ...data,
+      'businessId': businessId,
+      'ownerId': ownerId,
       'updatedAt': serverTimestamp,
       'updatedBy': uid,
     };
@@ -289,6 +339,8 @@ class Product {
   /// "clear this field", use the form-to-model mapper when clearing
   /// `barcode`, `categoryId`, `categoryName`, `description` or `imageUrl`.
   Product copyWith({
+    String? businessId,
+    String? ownerId,
     String? name,
     String? sku,
     String? barcode,
@@ -307,11 +359,14 @@ class Product {
     int? imageHeight,
     String? imageResourceType,
     bool? isActive,
+    bool? isPublic,
     DateTime? updatedAt,
     String? updatedBy,
     List<String>? nameTokens,
   }) => Product(
     id: id,
+    businessId: businessId ?? this.businessId,
+    ownerId: ownerId ?? this.ownerId,
     name: name ?? this.name,
     sku: sku ?? this.sku,
     barcode: barcode ?? this.barcode,
@@ -330,6 +385,7 @@ class Product {
     imageHeight: imageHeight ?? this.imageHeight,
     imageResourceType: imageResourceType ?? this.imageResourceType,
     isActive: isActive ?? this.isActive,
+    isPublic: isPublic ?? this.isPublic,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     createdBy: createdBy,
@@ -341,6 +397,8 @@ class Product {
   /// sync. Prefer this over [copyWith] whenever the name changes.
   Product withName(String newName) => Product(
     id: id,
+    businessId: businessId,
+    ownerId: ownerId,
     name: newName,
     sku: sku,
     barcode: barcode,
@@ -359,6 +417,7 @@ class Product {
     imageHeight: imageHeight,
     imageResourceType: imageResourceType,
     isActive: isActive,
+    isPublic: isPublic,
     createdAt: createdAt,
     updatedAt: updatedAt,
     createdBy: createdBy,
@@ -371,6 +430,8 @@ class Product {
       identical(this, other) ||
       other is Product &&
           other.id == id &&
+          other.businessId == businessId &&
+          other.ownerId == ownerId &&
           other.name == name &&
           other.sku == sku &&
           other.barcode == barcode &&
@@ -389,6 +450,7 @@ class Product {
           other.imageHeight == imageHeight &&
           other.imageResourceType == imageResourceType &&
           other.isActive == isActive &&
+          other.isPublic == isPublic &&
           other.createdAt == createdAt &&
           other.updatedAt == updatedAt &&
           other.createdBy == createdBy &&
@@ -397,6 +459,8 @@ class Product {
   @override
   int get hashCode => Object.hashAll(<Object?>[
     id,
+    businessId,
+    ownerId,
     name,
     sku,
     barcode,
@@ -415,6 +479,7 @@ class Product {
     imageHeight,
     imageResourceType,
     isActive,
+    isPublic,
     createdAt,
     updatedAt,
     createdBy,
