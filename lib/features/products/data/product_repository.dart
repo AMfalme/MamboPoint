@@ -40,6 +40,14 @@ class ProductRepository implements ProductReader, ProductWriter {
     required Product product,
     required String createdBy,
   }) async {
+    _requireBusinessId(businessId);
+    if (createdBy.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+      );
+    }
+
     try {
       final DocumentReference<Map<String, dynamic>> productRef =
           _productsRef(businessId).doc();
@@ -64,6 +72,132 @@ class ProductRepository implements ProductReader, ProductWriter {
       throw mapError(
         error,
         fallbackMessage: 'Unable to save product.',
+      );
+    }
+  }
+
+  /// Updates an existing product in the business-scoped collection.
+  ///
+  /// Guards against cross-tenant mistakes at the repository level (the
+  /// rules remain the authority): an empty business id, an empty product
+  /// id, or a product that does not exist *in this business* is an error,
+  /// never a silent create in the wrong tenant.
+  @override
+  Future<void> updateProduct({
+    required String businessId,
+    required Product product,
+    required String updatedBy,
+  }) async {
+    _requireBusinessId(businessId);
+    if (product.id.trim().isEmpty) {
+      throw const AppException(
+        userMessage: 'We could not identify the product to update.',
+        code: 'missing-product-id',
+      );
+    }
+    if (updatedBy.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+      );
+    }
+
+    try {
+      final DocumentReference<Map<String, dynamic>> productRef =
+          _productsRef(businessId).doc(product.id);
+
+      // Never create a document via the edit path: if the product is not
+      // in *this* business, fail instead of writing across tenants.
+      final DocumentSnapshot<Map<String, dynamic>> existing =
+          await productRef.get();
+      if (!existing.exists) {
+        throw const NotFoundException();
+      }
+
+      await productRef.update(
+        product.toUpdateMap(
+          uid: updatedBy,
+          serverTimestamp: FieldValue.serverTimestamp(),
+        ),
+      );
+    } on AppException {
+      rethrow;
+    } catch (error, stackTrace) {
+      logError(
+        error,
+        stackTrace,
+        context: 'ProductRepository.updateProduct',
+      );
+
+      throw mapError(
+        error,
+        fallbackMessage: 'Unable to update product.',
+      );
+    }
+  }
+
+  /// Soft-deletes a product: sets `isActive` to false (rules deny hard
+  /// deletes). Deleting an already-inactive or missing product is a
+  /// no-op-friendly error only when the document truly is absent.
+  @override
+  Future<void> deleteProduct({
+    required String businessId,
+    required String productId,
+    required String updatedBy,
+  }) async {
+    _requireBusinessId(businessId);
+    if (productId.trim().isEmpty) {
+      throw const AppException(
+        userMessage: 'We could not identify the product to delete.',
+        code: 'missing-product-id',
+      );
+    }
+    if (updatedBy.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+      );
+    }
+
+    try {
+      final DocumentReference<Map<String, dynamic>> productRef =
+          _productsRef(businessId).doc(productId);
+
+      final DocumentSnapshot<Map<String, dynamic>> existing =
+          await productRef.get();
+      if (!existing.exists) {
+        throw const NotFoundException();
+      }
+
+      final Product current = Product.fromDocument(existing);
+      if (!current.isActive) return; // Already deleted/inactive.
+
+      await productRef.update(<String, dynamic>{
+        'isActive': false,
+        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedBy': updatedBy,
+      });
+    } on AppException {
+      rethrow;
+    } catch (error, stackTrace) {
+      logError(
+        error,
+        stackTrace,
+        context: 'ProductRepository.deleteProduct',
+      );
+
+      throw mapError(
+        error,
+        fallbackMessage: 'Unable to delete product.',
+      );
+    }
+  }
+
+  void _requireBusinessId(String businessId) {
+    if (businessId.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
       );
     }
   }
@@ -111,16 +245,27 @@ class ProductRepository implements ProductReader, ProductWriter {
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
+    required String updatedBy,
   }) async {
+    _requireBusinessId(businessId);
+    if (updatedBy.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+      );
+    }
+
     final product = await getProduct(
       businessId: businessId,
       productId: productId,
     );
 
-    if (product == null) return;
+    if (product == null) throw const NotFoundException();
 
-    await _productsRef(businessId).doc(productId).update({
+    await _productsRef(businessId).doc(productId).update(<String, dynamic>{
       'isActive': !product.isActive,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedBy': updatedBy,
     });
   }
 

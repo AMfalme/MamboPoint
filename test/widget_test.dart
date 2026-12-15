@@ -38,6 +38,7 @@ class _FailingReader implements ProductReader {
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
+    required String updatedBy,
   }) async {}
 }
 
@@ -138,5 +139,6 @@ class _CapturingReader implements ProductReader {
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
+    required String updatedBy,
   }) async {}
 }

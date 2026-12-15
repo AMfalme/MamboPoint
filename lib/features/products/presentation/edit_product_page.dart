@@ -2,14 +2,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/cloudinary_config.dart';
 import '../../../core/layout/app_shell.dart';
 import '../../../core/navigation/app_destination.dart';
+import '../../../core/providers/cloudinary_provider.dart';
+import '../../../core/services/cloudinary_service.dart';
+import '../../../core/utils/error_mapper.dart';
+import '../../../core/utils/search_tokens.dart';
 import '../../../core/widgets/app_snack.dart';
-import '../../../core/widgets/skeletons.dart';
+import '../../../models/category.dart';
 import '../../../models/product.dart';
 import '../../auth/providers/session_providers.dart';
 import '../providers/category_providers.dart';
 import '../providers/product_list_provider.dart';
+import 'widgets/product_image_field.dart';
 
 /// Screen for editing an existing product.
 ///
@@ -43,9 +49,17 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
 
   String? _selectedCategoryId;
   List<String> _availableCategoryIds = [];
+  List<String> _availableCategoryNames = [];
 
   bool _isActive = true;
-  bool _isImageUpdating = false;
+  bool _isSaving = false;
+  bool _isLoadingCategories = true;
+
+  /// Newly picked image (uploaded at save time), or null.
+  PickedProductImage? _pickedImage;
+
+  /// Whether the existing Cloudinary image was removed in this edit.
+  bool _imageRemoved = false;
 
   @override
   void initState() {
@@ -103,30 +117,41 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
   // ---------------------------------------------------------------------------
 
   Future<void> _loadCategories() async {
-    final businessId = ref.read(requireBusinessIdProvider);
+    try {
+      final String businessId = ref.read(requireBusinessIdProvider);
 
-    if (businessId == null || businessId.isEmpty) return;
+      final List<Category> categories = await ref
+          .read(categoryRepositoryProvider)
+          .fetchCategories(
+            businessId: businessId,
+            includeInactive: false,
+          );
 
-    final categories = await ref
-        .read(categoryRepositoryProvider)
-        .fetchCategories(
-          businessId: businessId,
-          includeInactive: false,
-        );
+      if (!mounted) return;
 
-    if (!mounted) return;
+      setState(() {
+        _availableCategoryIds =
+            categories.map((Category c) => c.id).toList(growable: false);
+        _availableCategoryNames =
+            categories.map((Category c) => c.name).toList(growable: false);
 
-    final categoryIds = categories.map((category) => category.id).toList();
-
-    setState(() {
-      _availableCategoryIds = categoryIds;
-
-      if (!_availableCategoryIds.contains(_selectedCategoryId)) {
-        _selectedCategoryId = _availableCategoryIds.isNotEmpty
-            ? _availableCategoryIds.first
-            : null;
-      }
-    });
+        if (!_availableCategoryIds.contains(_selectedCategoryId)) {
+          _selectedCategoryId = _availableCategoryIds.isNotEmpty
+              ? _availableCategoryIds.first
+              : null;
+        }
+        _isLoadingCategories = false;
+      });
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'EditProductPage.loadCategories');
+      if (!mounted) return;
+      setState(() => _isLoadingCategories = false);
+      AppSnack.error(
+        context,
+        mapError(error, fallbackMessage: ErrorMessages.loadCategories)
+            .userMessage,
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -150,20 +175,18 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
   // PRODUCT IMAGE
   // ---------------------------------------------------------------------------
 
-  Future<void> _pickAndUploadImage() async {
-    setState(() => _isImageUpdating = true);
+  /// Uploads a newly picked image at save time. Returns null when the
+  /// user kept the existing image; throws on failure so nothing is
+  /// written to Firestore.
+  Future<CloudinaryUploadResult?> _uploadPickedImage(String businessId) async {
+    final PickedProductImage? picked = _pickedImage;
+    if (picked == null) return null;
 
-    // Image replacement is not yet implemented.
-    // Existing Cloudinary image metadata remains unchanged.
-
-    if (!mounted) return;
-
-    setState(() => _isImageUpdating = false);
-
-    AppSnack.info(
-      context,
-      'Image replacement is not yet implemented.',
-    );
+    return ref.read(cloudinaryServiceProvider).uploadImage(
+          bytes: picked.bytes,
+          fileName: picked.fileName,
+          folder: CloudinaryConfig.productFolder(businessId: businessId),
+        );
   }
 
   // ---------------------------------------------------------------------------
@@ -171,49 +194,115 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
   // ---------------------------------------------------------------------------
 
   Future<void> _submit() async {
+    if (_isSaving) return;
     if (!_validateAndSave()) return;
 
-    final businessId = ref.read(requireBusinessIdProvider);
+    final String businessId = ref.read(requireBusinessIdProvider);
+    final String? uid = ref.read(currentUserIdProvider);
 
-    if (businessId == null || businessId.isEmpty) {
-      AppSnack.error(context, 'Please sign in to manage products');
+    if (uid == null || uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
       return;
     }
 
     if (!ref.read(canManageProductsProvider)) {
-      AppSnack.error(context, 'You do not have permission to edit products');
+      AppSnack.error(context, ErrorMessages.noPermission);
       return;
     }
 
-    final updatedProduct = widget.product.copyWith(
-      name: _nameController.text.trim(),
-      sku: _skuController.text.trim(),
-      barcode: _barcodeController.text.trim().isNotEmpty
-          ? _barcodeController.text.trim()
-          : null,
-      categoryId: _selectedCategoryId,
-      description: _descriptionController.text.trim(),
-      purchasePrice: double.parse(_purchasePriceController.text),
-      sellingPrice: double.parse(_sellingPriceController.text),
-      isActive: _isActive,
-      imageUrl: widget.product.imageUrl,
-      imagePublicId: widget.product.imagePublicId,
-      imageFormat: widget.product.imageFormat,
-      imageWidth: widget.product.imageWidth,
-      imageHeight: widget.product.imageHeight,
-      imageResourceType: widget.product.imageResourceType,
-    );
+    setState(() => _isSaving = true);
 
-    // TODO: Persist updatedProduct using the product repository's
-    // update method. The original implementation did not perform
-    // a database update here.
+    try {
+      // Upload first: on failure the stored product is untouched.
+      final CloudinaryUploadResult? upload =
+          await _uploadPickedImage(businessId);
 
-    ref.read(productListProvider.notifier).refresh();
+      final int categoryIndex = _selectedCategoryId == null
+          ? -1
+          : _availableCategoryIds.indexOf(_selectedCategoryId!);
+      final String? categoryName = categoryIndex >= 0
+          ? _availableCategoryNames[categoryIndex]
+          : widget.product.categoryName;
 
-    widget.onProductUpdated();
+      final Product original = widget.product;
 
-    if (mounted) {
+      // copyWith cannot clear nullable fields, so build explicitly:
+      // picked -> new Cloudinary metadata; removed -> all image fields
+      // null; otherwise keep the existing image untouched.
+      final Product updatedProduct = Product(
+        id: original.id,
+        name: _nameController.text.trim(),
+        sku: _skuController.text.trim(),
+        barcode: _barcodeController.text.trim().isNotEmpty
+            ? _barcodeController.text.trim()
+            : null,
+        categoryId: _selectedCategoryId,
+        categoryName: categoryName,
+        description: _descriptionController.text.trim().isNotEmpty
+            ? _descriptionController.text.trim()
+            : null,
+        unit: original.unit,
+        purchasePrice: double.parse(_purchasePriceController.text.trim()),
+        sellingPrice: double.parse(_sellingPriceController.text.trim()),
+        stockQuantity: original.stockQuantity,
+        lowStockThreshold: original.lowStockThreshold,
+        imageUrl: upload != null
+            ? upload.secureUrl
+            : (_imageRemoved ? null : original.imageUrl),
+        imagePublicId: upload != null
+            ? upload.publicId
+            : (_imageRemoved ? null : original.imagePublicId),
+        imageFormat: upload != null
+            ? upload.format
+            : (_imageRemoved ? null : original.imageFormat),
+        imageWidth: upload != null
+            ? upload.width
+            : (_imageRemoved ? null : original.imageWidth),
+        imageHeight: upload != null
+            ? upload.height
+            : (_imageRemoved ? null : original.imageHeight),
+        imageResourceType: upload != null
+            ? upload.resourceType
+            : (_imageRemoved ? null : original.imageResourceType),
+        isActive: _isActive,
+        createdAt: original.createdAt,
+        updatedAt: original.updatedAt,
+        createdBy: original.createdBy,
+        updatedBy: original.updatedBy,
+        nameTokens: buildNameTokens(_nameController.text.trim()),
+      );
+
+      await ref.read(productWriterProvider).updateProduct(
+            businessId: businessId,
+            product: updatedProduct,
+            updatedBy: uid,
+          );
+
+      if (!mounted) return;
+
+      await ref.read(productListProvider.notifier).refresh();
+      widget.onProductUpdated();
+
+      if (!mounted) return;
+      AppSnack.success(context, 'Product updated successfully');
       Navigator.of(context).maybePop();
+    } on CloudinaryException catch (e) {
+      logError(e, null, context: 'EditProductPage.uploadImage');
+      if (!mounted) return;
+      AppSnack.error(context, e.userMessage);
+    } on AppException catch (e) {
+      if (!mounted) return;
+      AppSnack.error(context, e.userMessage);
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'EditProductPage.submit');
+      if (!mounted) return;
+      AppSnack.error(
+        context,
+        mapError(error, fallbackMessage: ErrorMessages.saveProduct)
+            .userMessage,
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -252,7 +341,7 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
         const SizedBox(width: 12),
         if (canManage)
           FilledButton.icon(
-            onPressed: _isImageUpdating ? null : _submit,
+            onPressed: _isSaving ? null : _submit,
             icon: const Icon(Icons.save_outlined, size: 18),
             label: const Text('Save Changes'),
           ),
@@ -339,20 +428,23 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
         ),
         const SizedBox(height: 16),
 
-        if (_availableCategoryIds.isNotEmpty)
+        if (_isLoadingCategories)
+          const LinearProgressIndicator()
+        else if (_availableCategoryIds.isNotEmpty)
           DropdownButtonFormField<String>(
-            value: _selectedCategoryId,
+            initialValue: _selectedCategoryId,
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Product Category',
               border: OutlineInputBorder(),
             ),
-            items: _availableCategoryIds.map((id) {
-              return DropdownMenuItem<String>(
-                value: id,
-                child: Text(id),
-              );
-            }).toList(),
+            items: List<DropdownMenuItem<String>>.generate(
+              _availableCategoryIds.length,
+              (int index) => DropdownMenuItem<String>(
+                value: _availableCategoryIds[index],
+                child: Text(_availableCategoryNames[index]),
+              ),
+            ),
             onChanged: (newValue) {
               setState(() => _selectedCategoryId = newValue);
             },
@@ -517,56 +609,17 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
               ),
         ),
         const SizedBox(height: 16),
-
-        if (_isImageUpdating)
-          const SkeletonBox(
-            width: double.infinity,
-            height: 180,
-          )
-        else if (widget.product.imageUrl != null)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.network(
-              widget.product.imageUrl!,
-              width: double.infinity,
-              height: 180,
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) {
-                return const SizedBox(
-                  height: 180,
-                  child: Center(
-                    child: Icon(Icons.broken_image_outlined, size: 40),
-                  ),
-                );
-              },
-            ),
-          )
-        else
-          Container(
-            width: double.infinity,
-            height: 180,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.image_outlined, size: 40),
-                  SizedBox(height: 8),
-                  Text('No product image'),
-                ],
-              ),
-            ),
-          ),
-
-        const SizedBox(height: 12),
-
-        OutlinedButton.icon(
-          onPressed: _isImageUpdating ? null : _pickAndUploadImage,
-          icon: const Icon(Icons.upload_outlined),
-          label: const Text('Replace Product Image'),
+        ProductImageField(
+          picked: _pickedImage,
+          removed: _imageRemoved,
+          existingUrl: widget.product.imageUrl,
+          enabled: !_isSaving,
+          onPicked: (PickedProductImage? picked) {
+            setState(() => _pickedImage = picked);
+          },
+          onRemovedChanged: (bool removed) {
+            setState(() => _imageRemoved = removed);
+          },
         ),
       ],
     );
@@ -676,7 +729,7 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
                             ),
                             if (canManage)
                               FilledButton.icon(
-                                onPressed: _isImageUpdating ? null : _submit,
+                                onPressed: _isSaving ? null : _submit,
                                 icon: const Icon(Icons.save_outlined),
                                 label: const Text('Save Changes'),
                               ),

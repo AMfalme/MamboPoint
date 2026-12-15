@@ -76,13 +76,18 @@ service cloud.firestore {
       return get(businessPath(businessId)).data;
     }
 
-    // An explicit members/{uid} document always wins (multi-business support).
-    // Otherwise a user's "primary" business in users/{uid} is used.
+    // An explicit ACTIVE members/{uid} document always wins (multi-business
+    // support). Otherwise a user's "primary" business in users/{uid} is
+    // used, provided the profile itself is active. Inactive memberships
+    // and inactive profiles grant nothing.
     function roleFor(businessId) {
       return memberExists(businessId)
+        && memberData(businessId).isActive == true
         ? memberData(businessId).role
         : (userExists()
-            ? (userData().businessId == businessId ? userData().role : null)
+            && userData().isActive == true
+            && userData().businessId == businessId
+            ? userData().role
             : null);
     }
 
@@ -151,9 +156,39 @@ service cloud.firestore {
 
     match /businesses/{businessId} {
 
+      // New businesses must carry the trading identity collected by the
+      // creation form. Updates tolerate legacy documents (no type/contact
+      // fields) via `isValidBusinessUpdate`, so existing tenants keep
+      // working without a data migration.
       function isValidBusiness(data) {
         return data.id == businessId
           && isValidName(data.name)
+          && isValidName(data.businessType)
+          && isStr(data.contactEmail) && data.contactEmail.size() >= 1
+          && data.contactEmail.size() <= 320
+          && isStr(data.contactPhone) && data.contactPhone.size() >= 1
+          && data.contactPhone.size() <= 32
+          && isStr(data.address) && data.address.size() <= 500
+          && data.currency is string && data.currency.size() == 3
+          && data.currency == data.currency.upper()
+          && data.ownerId is string && data.ownerId.size() >= 1
+          && data.isActive is bool
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && data.createdBy is string;
+      }
+
+      function isValidBusinessUpdate(data) {
+        return data.id == businessId
+          && isValidName(data.name)
+          && (data.get('businessType', '') == ''
+            || isValidName(data.businessType))
+          && (data.get('contactEmail', '') == ''
+            || (isStr(data.contactEmail) && data.contactEmail.size() <= 320))
+          && (data.get('contactPhone', '') == ''
+            || (isStr(data.contactPhone) && data.contactPhone.size() <= 32))
+          && (data.get('address', '') == ''
+            || (isStr(data.address) && data.address.size() <= 500))
           && data.currency is string && data.currency.size() == 3
           && data.currency == data.currency.upper()
           && data.ownerId is string && data.ownerId.size() >= 1
@@ -176,7 +211,7 @@ service cloud.firestore {
         && isValidBusiness(request.resource.data);
 
       allow update: if canManageBusiness(businessId)
-        && isValidBusiness(request.resource.data)
+        && isValidBusinessUpdate(request.resource.data)
         && unchanged('ownerId')
         && unchanged('createdAt')
         && unchanged('createdBy');
@@ -193,21 +228,61 @@ service cloud.firestore {
       function ownsTargetBusiness() {
         return isSignedIn()
           && resource.data.businessId is string
+          && resource.data.businessId.size() >= 1
           && roleFor(resource.data.businessId) in ['owner', 'admin'];
       }
 
-      function isValidUserDoc() {
-        return request.resource.data.uid == userId
-          && isStr(request.resource.data.email)
-          && request.resource.data.email.size() <= 320
-          && isStr(request.resource.data.displayName)
-          && request.resource.data.displayName.size() <= 120
-          && isStr(request.resource.data.businessId)
-          && request.resource.data.businessId.size() >= 1
-          && request.resource.data.role in ['owner', 'admin', 'manager', 'staff']
-          && isBool(request.resource.data.isActive)
-          && isTimestamp(request.resource.data.createdAt)
-          && isTimestamp(request.resource.data.updatedAt);
+      // Account type is chosen once at registration and is immutable.
+      // Legacy profiles predate the field: they are inferred as business
+      // users (see AppUser.inferAccountType) and `isValidUserDoc` tolerates
+      // a missing accountType on UPDATE only — new documents must carry it.
+      function isValidAccountType(data) {
+        return data.accountType in ['customer', 'business_owner'];
+      }
+
+      function isValidUserDoc(data) {
+        return data.uid == userId
+          && isStr(data.email)
+          && data.email.size() <= 320
+          && isStr(data.displayName)
+          && data.displayName.size() <= 120
+          && isStr(data.businessId)
+          && data.businessId.size() <= 128
+          && data.role in ['owner', 'admin', 'manager', 'staff', 'customer']
+          && isBool(data.isActive)
+          && isTimestamp(data.createdAt)
+          && isTimestamp(data.updatedAt);
+      }
+
+      function isValidUserDocForCreate(data) {
+        return isValidUserDoc(data)
+          && isValidAccountType(data)
+          && data.keys().hasOnly([
+            'uid', 'accountType', 'businessId', 'role', 'email',
+            'displayName', 'isActive', 'createdAt', 'updatedAt',
+            'lastLoginAt', 'permissions',
+          ]);
+      }
+
+      // Customer registration: self-created shopper profile with no
+      // business. `role: customer` + empty businessId can never be used
+      // to enter a tenant (roleFor requires a matching businessId).
+      function isCustomerRegistration() {
+        return uid() == userId
+          && request.resource.data.accountType == 'customer'
+          && request.resource.data.role == 'customer'
+          && request.resource.data.businessId == '';
+      }
+
+      // Business-owner registration (before any business exists): the
+      // profile starts with the least-privileged staff placeholder and
+      // no business. The real owner role arrives only via the verified
+      // link step below.
+      function isBusinessOwnerRegistration() {
+        return uid() == userId
+          && request.resource.data.accountType == 'business_owner'
+          && request.resource.data.role == 'staff'
+          && request.resource.data.businessId == '';
       }
 
       // First login for the business owner: the user document may only be
@@ -215,6 +290,8 @@ service cloud.firestore {
       function isSelfBootstrap() {
         return uid() == userId
           && request.resource.data.role == 'owner'
+          && isStr(request.resource.data.businessId)
+          && request.resource.data.businessId.size() >= 1
           && businessExists(request.resource.data.businessId)
           && businessData(request.resource.data.businessId).ownerId == uid();
       }
@@ -222,29 +299,54 @@ service cloud.firestore {
       function isOwnerAdminProvisioning() {
         return isSignedIn()
           && isStr(request.resource.data.businessId)
+          && request.resource.data.businessId.size() >= 1
           && roleFor(request.resource.data.businessId) in ['owner', 'admin'];
       }
 
-      // A user may never move themselves between tenants or change own role.
+      // A user may never change their account type or creation stamp, and
+      // may not move their primary business except through the verified
+      // owner-link step (isOwnerLink).
       function selfEditableFieldsOnly() {
         return unchanged('role')
           && unchanged('businessId')
-          && unchanged('createdAt');
+          && unchanged('createdAt')
+          && unchanged('accountType');
+      }
+
+      // Business-creation step 3: a business owner links the business
+      // they just created as their primary. The target business must
+      // exist with ownerId == caller, and the profile must already be a
+      // business-owner account. Account type itself never changes here.
+      function isOwnerLink() {
+        return uid() == userId
+          && request.resource.data.accountType == 'business_owner'
+          && unchanged('accountType')
+          && unchanged('createdAt')
+          && request.resource.data.role == 'owner'
+          && isStr(request.resource.data.businessId)
+          && request.resource.data.businessId.size() >= 1
+          && businessExists(request.resource.data.businessId)
+          && businessData(request.resource.data.businessId).ownerId == uid();
       }
 
       allow read: if isSignedIn() && (uid() == userId || ownsTargetBusiness());
 
       allow create: if isSignedIn()
-        && isValidUserDoc()
-        && (isSelfBootstrap() || isOwnerAdminProvisioning());
+        && isValidUserDocForCreate(request.resource.data)
+        && (isCustomerRegistration()
+          || isBusinessOwnerRegistration()
+          || isSelfBootstrap()
+          || isOwnerAdminProvisioning());
 
       allow update: if isSignedIn()
-        && isValidUserDoc()
+        && isValidUserDoc(request.resource.data)
         && (
           (uid() == userId && selfEditableFieldsOnly())
+          || (uid() == userId && isOwnerLink())
           || (isMember(request.resource.data.businessId)
               && roleFor(request.resource.data.businessId) in ['owner', 'admin']
-              && request.resource.data.businessId == resource.data.businessId)
+              && request.resource.data.businessId == resource.data.businessId
+              && unchanged('accountType'))
         );
 
       allow delete: if false;
@@ -261,19 +363,63 @@ service cloud.firestore {
           && request.resource.data.role in ['owner', 'admin', 'manager', 'staff']
           && isBool(request.resource.data.isActive)
           && isTimestamp(request.resource.data.createdAt)
-          && isTimestamp(request.resource.data.updatedAt);
+          && isTimestamp(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            'uid', 'role', 'isActive', 'createdAt', 'updatedAt',
+          ]);
+      }
+
+      // Business-creation step 2 (owner bootstrap): the verified owner
+      // of a just-created business may create their own founding
+      // membership with role=owner. This resolves the chicken-and-egg
+      // of `canManageBusiness` without letting anyone self-join a
+      // business they do not own — `ownerId` is forced to the caller.
+      function isOwnerBootstrap() {
+        return uid() == memberId
+          && request.resource.data.role == 'owner'
+          && businessExists(businessId)
+          && businessData(businessId).ownerId == uid();
       }
 
       allow read: if isMember(businessId);
 
-      allow create: if canManageBusiness(businessId)
-        && isValidMemberDoc();
+      allow create: if isValidMemberDoc()
+        && (canManageBusiness(businessId) || isOwnerBootstrap());
 
       allow update: if canManageBusiness(businessId)
         && isValidMemberDoc()
         && unchanged('createdAt');
 
       allow delete: if canManageBusiness(businessId);
+    }
+
+    // -----------------------------------------------------------------
+    // Reserved business collections (sales / customers / movements /
+    // settings). Paths exist in the multi-tenant layout, but the
+    // features land later: members may read, writes stay denied until
+    // each module ships its own validated rules. Nothing is weakened —
+    // these replace the previous implicit default-deny only for reads
+    // by verified members of the same business.
+    // -----------------------------------------------------------------
+
+    match /businesses/{businessId}/sales/{saleId} {
+      allow read: if isMember(businessId);
+      allow create, update, delete: if false;
+    }
+
+    match /businesses/{businessId}/customers/{customerId} {
+      allow read: if isMember(businessId);
+      allow create, update, delete: if false;
+    }
+
+    match /businesses/{businessId}/inventory_movements/{movementId} {
+      allow read: if isMember(businessId);
+      allow create, update, delete: if false;
+    }
+
+    match /businesses/{businessId}/settings/{settingId} {
+      allow read: if isMember(businessId);
+      allow create, update, delete: if false;
     }
 
     // -----------------------------------------------------------------

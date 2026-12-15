@@ -52,6 +52,7 @@ class _FakeProductReader implements ProductReader {
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
+    required String updatedBy,
   }) async {
     final int index = catalog.indexWhere((Product p) => p.id == productId);
     if (index >= 0) {

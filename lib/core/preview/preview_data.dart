@@ -60,6 +60,7 @@ class PreviewProductReader implements ProductReader {
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
+    required String updatedBy,
   }) async {
     // In-memory toggle for preview - just flip the isActive state
     final productIndex =

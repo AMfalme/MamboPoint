@@ -18,6 +18,7 @@ class ProductCard extends StatelessWidget {
     this.onView,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
     this.canManage = false,
     this.isBusy = false,
   });
@@ -26,6 +27,9 @@ class ProductCard extends StatelessWidget {
   final VoidCallback? onView;
   final VoidCallback? onEdit;
   final VoidCallback? onToggleActive;
+
+  /// Soft-delete after confirmation. Null hides the menu entry.
+  final VoidCallback? onDelete;
   final bool canManage;
   final bool isBusy;
 
@@ -130,12 +134,15 @@ class ProductCard extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     )
-                  else if (onEdit != null || onToggleActive != null)
+                  else if (onEdit != null ||
+                      onToggleActive != null ||
+                      onDelete != null)
                     _CardActions(
                       product: product,
                       canManage: canManage,
                       onEdit: onEdit,
                       onToggleActive: onToggleActive,
+                      onDelete: onDelete,
                     ),
                 ],
               ),
@@ -172,12 +179,14 @@ class _CardActions extends StatelessWidget {
     required this.canManage,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
   });
 
   final Product product;
   final bool canManage;
   final VoidCallback? onEdit;
   final VoidCallback? onToggleActive;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -194,6 +203,8 @@ class _CardActions extends StatelessWidget {
             onEdit?.call();
           case 'toggle':
             onToggleActive?.call();
+          case 'delete':
+            onDelete?.call();
         }
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
@@ -221,6 +232,21 @@ class _CardActions extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Text(product.isActive ? 'Deactivate' : 'Activate'),
+              ],
+            ),
+          ),
+        if (canManage && onDelete != null)
+          const PopupMenuItem<String>(
+            value: 'delete',
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: Color(0xFFB42318),
+                ),
+                SizedBox(width: AppSpacing.sm),
+                Text('Delete', style: TextStyle(color: Color(0xFFB42318))),
               ],
             ),
           ),

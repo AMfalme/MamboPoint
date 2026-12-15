@@ -20,6 +20,7 @@ class ProductTable extends StatelessWidget {
     this.onView,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
     this.canManage = false,
     this.busyProductIds = const <String>{},
   });
@@ -31,6 +32,9 @@ class ProductTable extends StatelessWidget {
   final ValueChanged<Product>? onEdit;
   final ValueChanged<Product>? onToggleActive;
 
+  /// Soft-delete after confirmation. Null hides the menu entry.
+  final ValueChanged<Product>? onDelete;
+
   /// Hides mutating actions for roles that may not perform them
   /// (spec section 23). The security rules enforce this independently.
   final bool canManage;
@@ -39,7 +43,10 @@ class ProductTable extends StatelessWidget {
   final Set<String> busyProductIds;
 
   bool get _showActions =>
-      onView != null || onEdit != null || onToggleActive != null;
+      onView != null ||
+      onEdit != null ||
+      onToggleActive != null ||
+      onDelete != null;
 
   @override
   Widget build(BuildContext context) {
@@ -114,6 +121,7 @@ class ProductTable extends StatelessWidget {
                         onView: onView,
                         onEdit: onEdit,
                         onToggleActive: onToggleActive,
+                        onDelete: onDelete,
                       ),
                     ),
                 ],
@@ -259,7 +267,7 @@ class _StatusCell extends StatelessWidget {
   }
 }
 
-enum _RowAction { view, edit, toggleActive }
+enum _RowAction { view, edit, toggleActive, delete }
 
 /// Row action menu. Mutating entries are hidden unless the role allows them,
 /// and the security rules enforce the same restriction server-side
@@ -272,6 +280,7 @@ class _RowActions extends StatelessWidget {
     this.onView,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
   });
 
   final Product product;
@@ -280,6 +289,7 @@ class _RowActions extends StatelessWidget {
   final ValueChanged<Product>? onView;
   final ValueChanged<Product>? onEdit;
   final ValueChanged<Product>? onToggleActive;
+  final ValueChanged<Product>? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -312,6 +322,8 @@ class _RowActions extends StatelessWidget {
             onEdit?.call(product);
           case _RowAction.toggleActive:
             onToggleActive?.call(product);
+          case _RowAction.delete:
+            onDelete?.call(product);
         }
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<_RowAction>>[
@@ -335,6 +347,15 @@ class _RowActions extends StatelessWidget {
               label: product.isActive ? 'Deactivate' : 'Activate',
             ),
           ),
+        if (canManage && onDelete != null)
+          const PopupMenuItem<_RowAction>(
+            value: _RowAction.delete,
+            child: _MenuRow(
+              icon: Icons.delete_outline,
+              label: 'Delete',
+              color: Color(0xFFB42318),
+            ),
+          ),
       ],
     );
   }
@@ -342,17 +363,18 @@ class _RowActions extends StatelessWidget {
 
 /// Compact icon + label used inside the action menu.
 class _MenuRow extends StatelessWidget {
-  const _MenuRow({required this.icon, required this.label});
+  const _MenuRow({required this.icon, required this.label, this.color});
 
   final IconData icon;
   final String label;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Row(
     children: <Widget>[
-      Icon(icon, size: 18),
+      Icon(icon, size: 18, color: color),
       const SizedBox(width: AppSpacing.sm),
-      Text(label),
+      Text(label, style: TextStyle(color: color)),
     ],
   );
 }

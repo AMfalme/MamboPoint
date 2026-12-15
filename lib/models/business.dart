@@ -13,6 +13,10 @@ class Business {
     required this.id,
     required this.name,
     required this.ownerId,
+    this.businessType = '',
+    this.contactEmail = '',
+    this.contactPhone = '',
+    this.address = '',
     this.currency = defaultCurrency,
     this.isActive = true,
     this.createdAt,
@@ -25,6 +29,19 @@ class Business {
 
   final String id;
   final String name;
+
+  /// What kind of business this is (e.g. `Grocery`, `Pharmacy`).
+  ///
+  /// Empty on legacy businesses created before this field existed.
+  final String businessType;
+
+  /// Public contact details collected at business creation. Empty on
+  /// legacy businesses.
+  final String contactEmail;
+  final String contactPhone;
+
+  /// Optional trading address. Empty when not provided (or legacy).
+  final String address;
 
   /// uid of the user who registered the business.
   final String ownerId;
@@ -42,6 +59,12 @@ class Business {
     return Business(
       id: id,
       name: stringOrEmpty(map['name']),
+      // Legacy businesses have no type/contact fields: default to empty
+      // rather than failing, and never invent values for them.
+      businessType: stringOrEmpty(map['businessType']),
+      contactEmail: stringOrEmpty(map['contactEmail']),
+      contactPhone: stringOrEmpty(map['contactPhone']),
+      address: stringOrEmpty(map['address']),
       ownerId: stringOrEmpty(map['ownerId']),
       currency: currency.length == 3 ? currency : defaultCurrency,
       isActive: boolFrom(map['isActive'], fallback: true),
@@ -57,6 +80,10 @@ class Business {
   Map<String, dynamic> toMap() => <String, dynamic>{
     'id': id,
     'name': name,
+    'businessType': businessType,
+    'contactEmail': contactEmail,
+    'contactPhone': contactPhone,
+    'address': address,
     'ownerId': ownerId,
     'currency': currency,
     'isActive': isActive,
@@ -67,6 +94,10 @@ class Business {
 
   Business copyWith({
     String? name,
+    String? businessType,
+    String? contactEmail,
+    String? contactPhone,
+    String? address,
     String? ownerId,
     String? currency,
     bool? isActive,
@@ -76,6 +107,10 @@ class Business {
   }) => Business(
     id: id,
     name: name ?? this.name,
+    businessType: businessType ?? this.businessType,
+    contactEmail: contactEmail ?? this.contactEmail,
+    contactPhone: contactPhone ?? this.contactPhone,
+    address: address ?? this.address,
     ownerId: ownerId ?? this.ownerId,
     currency: currency ?? this.currency,
     isActive: isActive ?? this.isActive,
@@ -90,6 +125,10 @@ class Business {
       other is Business &&
           other.id == id &&
           other.name == name &&
+          other.businessType == businessType &&
+          other.contactEmail == contactEmail &&
+          other.contactPhone == contactPhone &&
+          other.address == address &&
           other.ownerId == ownerId &&
           other.currency == currency &&
           other.isActive == isActive &&
@@ -101,6 +140,10 @@ class Business {
   int get hashCode => Object.hash(
     id,
     name,
+    businessType,
+    contactEmail,
+    contactPhone,
+    address,
     ownerId,
     currency,
     isActive,

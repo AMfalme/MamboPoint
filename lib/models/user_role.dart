@@ -2,6 +2,10 @@
 /// These values are persisted in Firestore and validated by firestore.rules.
 /// Extend as needed for your business structure.
 enum UserRole {
+  /// The user who created (and owns) a business. This is the value
+  /// `firestore.rules` validates in `users.role` and `members.role`, and
+  /// the role granted by the membership bootstrap.
+  owner('owner'),
   super_admin('super_admin'),
   admin('admin'),
   manager('manager'),
@@ -30,15 +34,19 @@ enum UserRole {
   /// role when the value is missing or unrecognised.
   static UserRole parseOrLeastPrivileged(String? raw) => tryParse(raw) ?? UserRole.staff;
 
-  /// Role hierarchy: super_admin has all permissions, admin and manager share
-  /// product-management rights, cashier and staff are read-only/limited.
+  /// Role hierarchy: owner and super_admin have all permissions, admin and
+  /// manager share product-management rights, cashier and staff are
+  /// read-only/limited.
   ///
-  /// Order matters: super_admin > admin > manager > cashier > staff.
+  /// Order matters: owner/super_admin > admin > manager > cashier > staff.
   bool get isSuperAdmin => this == UserRole.super_admin;
+
+  /// Whether this role owns its business (the creator of the tenant).
+  bool get isOwner => this == UserRole.owner;
 
   /// Owner, Admin and Manager additionally manage business settings and team members.
   bool get isAdministrative => switch (this) {
-    UserRole.super_admin || UserRole.admin => true,
+    UserRole.owner || UserRole.super_admin || UserRole.admin => true,
     UserRole.manager || UserRole.inventory_manager || UserRole.cashier || UserRole.staff => false,
     UserRole.customer => false,
   };
@@ -46,7 +54,7 @@ enum UserRole {
   /// Owner, Admin, Manager, and cashier can manage products. Inventory manager
   /// has limited product rights. Staff is read-only.
   bool get isManagerial => switch (this) {
-    UserRole.super_admin || UserRole.admin || UserRole.manager => true,
+    UserRole.owner || UserRole.super_admin || UserRole.admin || UserRole.manager => true,
     UserRole.cashier => true,
     UserRole.inventory_manager => true,
     UserRole.staff || UserRole.customer => false,
@@ -69,6 +77,7 @@ enum UserRole {
 
   /// Human readable label for the UI.
   String get label => switch (this) {
+    UserRole.owner => 'Owner',
     UserRole.super_admin => 'Super Admin',
     UserRole.admin => 'Admin',
     UserRole.manager => 'Manager',

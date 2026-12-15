@@ -53,9 +53,13 @@ abstract interface class ProductReader {
 
   /// Toggles a product's active status in Firestore.
   ///
-  /// The caller is responsible for refreshing the product list after the write completes.
+  /// [updatedBy] is the acting user's uid: the security rules require
+  /// every update (including activate/deactivate) to stamp `updatedBy`.
+  /// The caller is responsible for refreshing the product list after the
+  /// write completes.
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
+    required String updatedBy,
   });
 }

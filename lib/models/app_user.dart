@@ -1,14 +1,23 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/utils/firestore_converters.dart';
+import 'account_type.dart';
 import 'business.dart';
 import 'user_role.dart';
 
+/// The global user profile: `users/{uid}`.
+///
+/// One document per Firebase Auth account, shared across every business
+/// the user belongs to. Per-business roles live on membership documents
+/// (`businesses/{businessId}/members/{uid}`); [businessId] and [role]
+/// here are the *primary* business mirror kept for backwards
+/// compatibility with existing queries and rules.
 class AppUser {
   const AppUser({
     required this.uid,
     required this.businessId,
     required this.role,
+    required this.accountType,
     this.email = '',
     this.displayName = '',
     this.isActive = true,
@@ -19,8 +28,14 @@ class AppUser {
   });
 
   final String uid;
+
+  /// Primary business id. Empty for customers and for business owners who
+  /// have not created a business yet.
   final String businessId;
   final UserRole role;
+
+  /// Registration-time account choice. Immutable once created.
+  final AccountType accountType;
   final String email;
   final String displayName;
   final bool isActive;
@@ -42,18 +57,37 @@ class AppUser {
   bool get canManageCategories => role.canManageCategories;
   bool get canManageBusiness => role.canManageBusiness;
 
-  factory AppUser.fromMap(String uid, Map<String, dynamic> map) => AppUser(
-    uid: trimmedOrNull(map['uid']) ?? uid,
-    businessId: stringOrEmpty(map['businessId']),
-    role: UserRole.parseOrLeastPrivileged(map['role'] as String?),
-    email: stringOrEmpty(map['email']),
-    displayName: stringOrEmpty(map['displayName']),
-    isActive: boolFrom(map['isActive'], fallback: true),
-    createdAt: dateTimeFromFirestore(map['createdAt']),
-    updatedAt: dateTimeFromFirestore(map['updatedAt']),
-    lastLoginAt: dateTimeFromFirestore(map['lastLoginAt']),
-    permissions: List<String>.from(map['permissions'] ?? []),
-  );
+  bool get isCustomer => accountType == AccountType.customer;
+  bool get isBusinessOwner => accountType == AccountType.businessOwner;
+
+  /// Infers the account type for profiles written before account types
+  /// existed: any profile with a business role was a business user,
+  /// customers are the rest.
+  static AccountType inferAccountType(UserRole role) =>
+      role == UserRole.customer
+          ? AccountType.customer
+          : AccountType.businessOwner;
+
+  factory AppUser.fromMap(String uid, Map<String, dynamic> map) {
+    final UserRole role = UserRole.parseOrLeastPrivileged(
+      map['role'] as String?,
+    );
+    return AppUser(
+      uid: trimmedOrNull(map['uid']) ?? uid,
+      businessId: stringOrEmpty(map['businessId']),
+      role: role,
+      accountType:
+          AccountType.tryParse(map['accountType'] as String?) ??
+          inferAccountType(role),
+      email: stringOrEmpty(map['email']),
+      displayName: stringOrEmpty(map['displayName']),
+      isActive: boolFrom(map['isActive'], fallback: true),
+      createdAt: dateTimeFromFirestore(map['createdAt']),
+      updatedAt: dateTimeFromFirestore(map['updatedAt']),
+      lastLoginAt: dateTimeFromFirestore(map['lastLoginAt']),
+      permissions: List<String>.from(map['permissions'] ?? []),
+    );
+  }
 
   factory AppUser.fromDocument(DocumentSnapshot<Map<String, dynamic>> doc) =>
       AppUser.fromMap(doc.id, doc.data() ?? const <String, dynamic>{});
@@ -61,6 +95,7 @@ class AppUser {
   Map<String, dynamic> toMap() => <String, dynamic>{
     'uid': uid,
     'businessId': businessId,
+    'accountType': accountType.value,
     'role': role.value,
     'email': email,
     'displayName': displayName,
@@ -71,32 +106,76 @@ class AppUser {
     'permissions': permissions,
   };
 
-  static Map<String, dynamic> newOwnerMap({
+  /// Profile payload for a customer registration.
+  ///
+  /// Customers have no business: `businessId` is empty and `role` is
+  /// `customer`, which the security rules accept only for a self-created
+  /// document with matching `accountType`.
+  static Map<String, dynamic> newCustomerMap({
     required String uid,
-    required String businessId,
     required String email,
     required String displayName,
     required FieldValue serverTimestamp,
-  }) => <String, dynamic>{
-    'uid': uid,
-    'businessId': businessId,
-    'role': UserRole.super_admin.value,
-    'email': email.trim(),
-    'displayName': displayName.trim(),
-    'isActive': true,
-    'createdAt': serverTimestamp,
-    'updatedAt': serverTimestamp,
-  };
+  }) =>
+      <String, dynamic>{
+        'uid': uid,
+        'accountType': AccountType.customer.value,
+        'businessId': '',
+        'role': UserRole.customer.value,
+        'email': email.trim(),
+        'displayName': displayName.trim(),
+        'isActive': true,
+        'createdAt': serverTimestamp,
+        'updatedAt': serverTimestamp,
+        'lastLoginAt': serverTimestamp,
+        'permissions': <String>[],
+      };
+
+  /// Profile payload for a business-owner registration, before any
+  /// business exists.
+  ///
+  /// `role` is the least-privileged `staff` placeholder: the real
+  /// `owner` role is only granted on the membership document (and the
+  /// primary mirror) *after* a business whose `ownerId` is this user has
+  /// been created and verified by the rules. This prevents a brand-new
+  /// account from claiming an owner role with no business behind it.
+  static Map<String, dynamic> newBusinessOwnerMap({
+    required String uid,
+    required String email,
+    required String displayName,
+    required FieldValue serverTimestamp,
+  }) =>
+      <String, dynamic>{
+        'uid': uid,
+        'accountType': AccountType.businessOwner.value,
+        'businessId': '',
+        'role': UserRole.staff.value,
+        'email': email.trim(),
+        'displayName': displayName.trim(),
+        'isActive': true,
+        'createdAt': serverTimestamp,
+        'updatedAt': serverTimestamp,
+        'lastLoginAt': serverTimestamp,
+        'permissions': <String>[],
+      };
 
   static Map<String, dynamic> newBusinessMap({
     required String businessId,
     required String name,
     required String uid,
+    required String businessType,
+    required String contactEmail,
+    required String contactPhone,
+    String? address,
     String currency = Business.defaultCurrency,
     required FieldValue serverTimestamp,
   }) => <String, dynamic>{
     'id': businessId,
     'name': name.trim(),
+    'businessType': businessType.trim(),
+    'contactEmail': contactEmail.trim(),
+    'contactPhone': contactPhone.trim(),
+    'address': (address ?? '').trim(),
     'ownerId': uid,
     'currency': currency.toUpperCase(),
     'isActive': true,
@@ -108,6 +187,7 @@ class AppUser {
   AppUser copyWith({
     String? businessId,
     UserRole? role,
+    AccountType? accountType,
     String? email,
     String? displayName,
     bool? isActive,
@@ -119,6 +199,7 @@ class AppUser {
     uid: uid,
     businessId: businessId ?? this.businessId,
     role: role ?? this.role,
+    accountType: accountType ?? this.accountType,
     email: email ?? this.email,
     displayName: displayName ?? this.displayName,
     isActive: isActive ?? this.isActive,
@@ -134,6 +215,7 @@ class AppUser {
           other.uid == uid &&
           other.businessId == businessId &&
           other.role == role &&
+          other.accountType == accountType &&
           other.email == email &&
           other.displayName == displayName &&
           other.isActive == isActive &&
@@ -147,6 +229,7 @@ class AppUser {
     uid,
     businessId,
     role,
+    accountType,
     email,
     displayName,
     isActive,

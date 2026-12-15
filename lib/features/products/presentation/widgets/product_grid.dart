@@ -22,6 +22,7 @@ class ProductGrid extends StatelessWidget {
     this.onView,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
     this.onAddToCart,
     this.canManage = false,
     this.busyProductIds = const <String>{},
@@ -34,6 +35,9 @@ class ProductGrid extends StatelessWidget {
   final ValueChanged<Product>? onView;
   final ValueChanged<Product>? onEdit;
   final ValueChanged<Product>? onToggleActive;
+
+  /// Soft-delete after confirmation. Null hides the menu entry.
+  final ValueChanged<Product>? onDelete;
 
   /// Raised by the tile's add-to-cart control. Null hides the control, which is
   /// how a read-only reviewer gets a merchandising grid with no till actions.
@@ -78,6 +82,7 @@ class ProductGrid extends StatelessWidget {
               onToggleActive: onToggleActive == null
                   ? null
                   : () => onToggleActive!(product),
+              onDelete: onDelete == null ? null : () => onDelete!(product),
               onAddToCart: onAddToCart == null
                   ? null
                   : () => onAddToCart!(product),
@@ -111,6 +116,7 @@ class ProductGridTile extends StatefulWidget {
     this.onView,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
     this.onAddToCart,
     this.canManage = false,
     this.isBusy = false,
@@ -121,6 +127,9 @@ class ProductGridTile extends StatefulWidget {
   final VoidCallback? onView;
   final VoidCallback? onEdit;
   final VoidCallback? onToggleActive;
+
+  /// Soft-delete after confirmation. Null hides the menu entry.
+  final VoidCallback? onDelete;
 
   /// Adds this product to the open transaction. Null hides the add control.
   final VoidCallback? onAddToCart;
@@ -159,7 +168,8 @@ class _ProductGridTileState extends State<ProductGridTile> {
   bool get _showActions =>
       widget.onView != null ||
       widget.onEdit != null ||
-      widget.onToggleActive != null;
+      widget.onToggleActive != null ||
+      widget.onDelete != null;
 
   @override
   Widget build(BuildContext context) {
@@ -240,6 +250,7 @@ class _ProductGridTileState extends State<ProductGridTile> {
                         onView: widget.onView,
                         onEdit: widget.onEdit,
                         onToggleActive: widget.onToggleActive,
+                        onDelete: widget.onDelete,
                       ),
                     ),
 
@@ -397,7 +408,7 @@ class _ScrimBadge extends StatelessWidget {
   );
 }
 
-enum _TileAction { view, edit, toggleActive }
+enum _TileAction { view, edit, toggleActive, delete }
 
 /// Tile overflow menu. Mirrors the table and card menus exactly, including the
 /// permission rules, so behaviour never depends on the chosen view.
@@ -408,6 +419,7 @@ class _GridActions extends StatelessWidget {
     this.onView,
     this.onEdit,
     this.onToggleActive,
+    this.onDelete,
   });
 
   final Product product;
@@ -415,6 +427,7 @@ class _GridActions extends StatelessWidget {
   final VoidCallback? onView;
   final VoidCallback? onEdit;
   final VoidCallback? onToggleActive;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -436,6 +449,8 @@ class _GridActions extends StatelessWidget {
               onEdit?.call();
             case _TileAction.toggleActive:
               onToggleActive?.call();
+            case _TileAction.delete:
+              onDelete?.call();
           }
         },
         itemBuilder: (BuildContext context) => <PopupMenuEntry<_TileAction>>[
@@ -462,6 +477,15 @@ class _GridActions extends StatelessWidget {
                 label: product.isActive ? 'Deactivate' : 'Activate',
               ),
             ),
+          if (canManage && onDelete != null)
+            const PopupMenuItem<_TileAction>(
+              value: _TileAction.delete,
+              child: _MenuRow(
+                icon: Icons.delete_outline,
+                label: 'Delete',
+                color: Color(0xFFB42318),
+              ),
+            ),
         ],
       ),
     );
@@ -469,17 +493,18 @@ class _GridActions extends StatelessWidget {
 }
 
 class _MenuRow extends StatelessWidget {
-  const _MenuRow({required this.icon, required this.label});
+  const _MenuRow({required this.icon, required this.label, this.color});
 
   final IconData icon;
   final String label;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Row(
     children: <Widget>[
-      Icon(icon, size: 18),
+      Icon(icon, size: 18, color: color),
       const SizedBox(width: AppSpacing.sm),
-      Text(label),
+      Text(label, style: TextStyle(color: color)),
     ],
   );
 }

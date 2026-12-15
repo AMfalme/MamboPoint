@@ -47,14 +47,25 @@ void main() {
       expect(UserRole.staff.canManageCategories, isFalse);
     });
 
-    test('only super_admin and admin manage the business', () {
+    test('owner, super_admin and admin manage the business', () {
+      expect(UserRole.owner.canManageBusiness, isTrue);
       expect(UserRole.super_admin.canManageBusiness, isTrue);
       expect(UserRole.admin.canManageBusiness, isTrue);
       expect(UserRole.manager.canManageBusiness, isFalse);
       expect(UserRole.staff.canManageBusiness, isFalse);
+      expect(UserRole.customer.canManageBusiness, isFalse);
+    });
+
+    test('owner manages products like the other administrative roles', () {
+      expect(UserRole.owner.canManageProducts, isTrue);
+      expect(UserRole.owner.canDeactivateProducts, isTrue);
+      expect(UserRole.owner.canManageCategories, isTrue);
+      expect(UserRole.owner.isOwner, isTrue);
+      expect(UserRole.admin.isOwner, isFalse);
     });
 
     test('labels are human readable', () {
+      expect(UserRole.owner.label, 'Owner');
       expect(UserRole.super_admin.label, 'Super Admin');
       expect(UserRole.staff.label, 'Staff');
     });

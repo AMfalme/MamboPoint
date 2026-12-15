@@ -14,6 +14,7 @@ import '../../../features/shop/providers/cart_provider.dart';
 import '../../auth/presentation/login_page.dart';
 import '../../auth/presentation/signup_page.dart';
 import '../../auth/providers/session_providers.dart';
+import '../../business/presentation/create_business_page.dart';
 import 'shop_product_card.dart';
 import 'cart_page.dart';
 
@@ -150,6 +151,12 @@ class _ShopPageState extends ConsumerState<ShopPage> {
     final bool showDashboard = widget.onOpenDashboard != null &&
         isBusinessUserRole(ref.watch(currentUserRoleProvider));
 
+    // Business owners who have not created a business yet (e.g. they
+    // cancelled during registration) can start setup from here. This
+    // does not apply to customers or signed-out visitors.
+    final bool showCreateBusiness = widget.onOpenDashboard != null &&
+        ref.watch(needsBusinessSetupProvider);
+
   final List<Product> products =
     productsAsync.when(
       data: (innerAsync) => innerAsync.when(
@@ -217,16 +224,40 @@ final List<Category> categories =
               child: const Text('Sign In'),
             ),
             TextButton(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const SignupPage(),
-                  ),
-                );
+              onPressed: () async {
+                final String? createdBusinessId =
+                    await Navigator.of(context).push<String>(
+                      MaterialPageRoute<String>(
+                        builder: (_) => const SignupPage(),
+                      ),
+                    );
+
+                // A business owner who just finished registration +
+                // business creation lands on their dashboard.
+                if (createdBusinessId != null && context.mounted) {
+                  widget.onOpenDashboard?.call();
+                }
               },
               child: const Text('Register'),
             ),
           ],
+
+          // Create-business action for owners who still need setup.
+          if (showCreateBusiness)
+            TextButton.icon(
+              onPressed: () async {
+                final String? businessId = await Navigator.of(context).push<String>(
+                  MaterialPageRoute<String>(
+                    builder: (_) => const CreateBusinessPage(),
+                  ),
+                );
+                if (businessId != null && context.mounted) {
+                  widget.onOpenDashboard?.call();
+                }
+              },
+              icon: const Icon(Icons.store_outlined, size: 18),
+              label: const Text('Create business'),
+            ),
 
           // Dashboard link for authorised business users.
           if (showDashboard)

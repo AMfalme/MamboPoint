@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,12 +7,14 @@ import '../../../core/layout/app_shell.dart';
 import '../../../core/navigation/app_destination.dart';
 import '../../../core/providers/cloudinary_provider.dart';
 import '../../../core/services/cloudinary_service.dart';
+import '../../../core/utils/error_mapper.dart';
+import '../../../core/utils/search_tokens.dart';
 import '../../../core/widgets/app_snack.dart';
-import '../../../core/widgets/skeletons.dart';
 import '../../../models/product.dart';
 import '../../auth/providers/session_providers.dart';
 import '../providers/category_providers.dart';
 import '../providers/product_list_provider.dart';
+import 'widgets/product_image_field.dart';
 
 class AddProductPage extends ConsumerStatefulWidget {
   const AddProductPage({super.key, this.onProductAdded, this.onSelectDestination});
@@ -43,16 +43,15 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
   bool _isActive = true;
   bool _isLoadingCategories = true;
-  bool _isUploading = false;
   bool _isSaving = false;
 
   int _initialStockQuantity = 0;
   int _lowStockThreshold = 5;
 
-  String? _imageFileName;
-  List<int> _imageBytes = [];
-
-  CloudinaryUploadResult? _uploadResult;
+  /// Locally picked image, uploaded at save time (not before), so a
+  /// failed upload never creates a half-saved product and abandoned
+  /// forms never orphan Cloudinary assets.
+  PickedProductImage? _pickedImage;
 
   @override
   void initState() {
@@ -73,14 +72,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
   Future<void> _loadCategories() async {
     try {
-      final businessId = ref.read(requireBusinessIdProvider);
-
-      if (businessId == null || businessId.isEmpty) {
-        if (mounted) {
-          setState(() => _isLoadingCategories = false);
-        }
-        return;
-      }
+      final String businessId = ref.read(requireBusinessIdProvider);
 
       final categories = await ref
           .read(categoryRepositoryProvider)
@@ -96,12 +88,17 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
 
         _isLoadingCategories = false;
       });
-    } catch (e) {
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'AddProductPage.loadCategories');
       if (!mounted) return;
 
       setState(() => _isLoadingCategories = false);
 
-      AppSnack.error(context, 'Failed to load categories: $e');
+      AppSnack.error(
+        context,
+        mapError(error, fallbackMessage: ErrorMessages.loadCategories)
+            .userMessage,
+      );
     }
   }
 
@@ -109,59 +106,36 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     return _formKey.currentState?.validate() ?? false;
   }
 
-  Future<void> _pickAndUploadImage() async {
-    if (_imageBytes.isEmpty) {
-      AppSnack.error(context, 'Please select an image first');
-      return;
-    }
+  /// Uploads the picked image (if any) and returns its metadata.
+  ///
+  /// Called *before* the Firestore write during save: if the upload
+  /// throws, no product is created and the form stays open for a retry.
+  Future<CloudinaryUploadResult?> _uploadPickedImage(String businessId) async {
+    final PickedProductImage? picked = _pickedImage;
+    if (picked == null) return null;
 
-    setState(() => _isUploading = true);
-
-    try {
-      final businessId = ref.read(requireBusinessIdProvider);
-
-      if (businessId == null || businessId.isEmpty) {
-        throw Exception('Business information is unavailable.');
-      }
-
-      final folder = CloudinaryConfig.productFolder(businessId: businessId);
-
-      final result = await ref
-          .read(cloudinaryServiceProvider)
-          .uploadImage(bytes: _imageBytes, fileName: _imageFileName ?? 'product.jpg', folder: folder);
-
-      if (!mounted) return;
-
-      setState(() {
-        _uploadResult = result;
-        _isUploading = false;
-      });
-
-      AppSnack.success(context, 'Image uploaded successfully');
-    } on CloudinaryException catch (e) {
-      if (!mounted) return;
-
-      setState(() => _isUploading = false);
-
-      AppSnack.error(context, e.userMessage);
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() => _isUploading = false);
-
-      AppSnack.error(context, 'Failed to upload image: $e');
-    }
+    return ref.read(cloudinaryServiceProvider).uploadImage(
+          bytes: picked.bytes,
+          fileName: picked.fileName,
+          folder: CloudinaryConfig.productFolder(businessId: businessId),
+        );
   }
 
   Future<void> _submit() async {
-    if (_isSaving || _isUploading) return;
+    if (_isSaving) return;
 
     if (!_validateAndSave()) return;
 
-    final businessId = ref.read(requireBusinessIdProvider);
+    final String businessId = ref.read(requireBusinessIdProvider);
+    final String? uid = ref.read(currentUserIdProvider);
 
-    if (businessId == null || businessId.isEmpty) {
-      AppSnack.error(context, 'Business information is unavailable.');
+    if (uid == null || uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
+      return;
+    }
+
+    if (!ref.read(canManageProductsProvider)) {
+      AppSnack.error(context, ErrorMessages.noPermission);
       return;
     }
 
@@ -174,8 +148,9 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
     setState(() => _isSaving = true);
 
     try {
-      final imageUrl = _uploadResult?.secureUrl ?? '';
-      final imagePublicId = _uploadResult?.publicId ?? '';
+      // Upload first: on failure nothing is written to Firestore.
+      final CloudinaryUploadResult? upload =
+          await _uploadPickedImage(businessId);
 
       final selectedCategoryIndex = _selectedCategoryId == null
           ? -1
@@ -188,33 +163,31 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         barcode: _barcodeController.text.trim().isNotEmpty ? _barcodeController.text.trim() : null,
         categoryId: _selectedCategoryId,
         categoryName: selectedCategoryIndex >= 0 ? _availableCategoryNames[selectedCategoryIndex] : null,
-        description: _descriptionController.text.trim(),
+        description: _descriptionController.text.trim().isNotEmpty
+            ? _descriptionController.text.trim()
+            : null,
         unit: ProductUnits.packet,
         purchasePrice: double.parse(_purchasePriceController.text.trim()),
         sellingPrice: double.parse(_sellingPriceController.text.trim()),
         stockQuantity: _initialStockQuantity,
         lowStockThreshold: _lowStockThreshold,
-        imageUrl: imageUrl.isNotEmpty ? imageUrl : null,
-        imagePublicId: imagePublicId.isNotEmpty ? imagePublicId : null,
-        imageFormat: _uploadResult?.format,
-        imageWidth: _uploadResult?.width,
-        imageHeight: _uploadResult?.height,
-        imageResourceType: _uploadResult?.resourceType ?? 'image',
+        imageUrl: upload?.secureUrl,
+        imagePublicId: upload?.publicId,
+        imageFormat: upload?.format,
+        imageWidth: upload?.width,
+        imageHeight: upload?.height,
+        imageResourceType: upload?.resourceType,
         isActive: _isActive,
-        createdAt: null,
-        updatedAt: null,
-        createdBy: null,
-        updatedBy: null,
-        nameTokens: [],
+        nameTokens: buildNameTokens(_nameController.text.trim()),
       );
 
-      // Temporary audit identity until authentication is implemented.
-      const String developmentUid = 'development';
-
-      // Persist product and Cloudinary metadata to Firestore.
-      final productId = await ref
-          .read(productWriterProvider)
-          .createProduct(businessId: businessId, product: product, createdBy: developmentUid);
+      // Persist product and Cloudinary metadata under the active business.
+      // createdBy must be the real signed-in uid (rules enforce equality).
+      await ref.read(productWriterProvider).createProduct(
+            businessId: businessId,
+            product: product,
+            createdBy: uid,
+          );
 
       // Refresh the product list so the new product appears immediately.
       await ref.read(productListProvider.notifier).refresh();
@@ -226,10 +199,21 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
       widget.onProductAdded?.call();
 
       Navigator.of(context).maybePop();
-    } catch (e) {
+    } on CloudinaryException catch (e) {
+      logError(e, null, context: 'AddProductPage.uploadImage');
       if (!mounted) return;
-
-      AppSnack.error(context, 'Unable to save product: $e');
+      AppSnack.error(context, e.userMessage);
+    } on AppException catch (e) {
+      if (!mounted) return;
+      AppSnack.error(context, e.userMessage);
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'AddProductPage.submit');
+      if (!mounted) return;
+      AppSnack.error(
+        context,
+        mapError(error, fallbackMessage: ErrorMessages.saveProduct)
+            .userMessage,
+      );
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -466,51 +450,16 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildSectionTitle('Product Image'),
-
-            if (_isUploading)
-              const SkeletonBox(width: double.infinity, height: 180)
-            else if (_imageBytes.isNotEmpty)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.memory(
-                  Uint8List.fromList(_imageBytes),
-                  width: double.infinity,
-                  height: 180,
-                  fit: BoxFit.cover,
-                ),
-              )
-            else
-              Container(
-                height: 150,
-                decoration: BoxDecoration(
-                  border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.image_outlined, size: 36),
-                      SizedBox(height: 8),
-                      Text('No product image selected'),
-                    ],
-                  ),
-                ),
-              ),
-
-            const SizedBox(height: 12),
-
-            OutlinedButton.icon(
-              onPressed: _isUploading ? null : _pickAndUploadImage,
-              icon: const Icon(Icons.cloud_upload_outlined),
-              label: const Text('Upload Product Image'),
+            ProductImageField(
+              picked: _pickedImage,
+              removed: false,
+              existingUrl: null,
+              enabled: !_isSaving,
+              onPicked: (PickedProductImage? picked) {
+                setState(() => _pickedImage = picked);
+              },
+              onRemovedChanged: (_) {},
             ),
-
-            if (_uploadResult != null) ...[
-              const SizedBox(height: 12),
-              Text('Format: ${_uploadResult!.format}'),
-              Text('Public ID: ${_uploadResult!.publicId}'),
-            ],
           ],
         ),
       ),
@@ -537,14 +486,14 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
         ),
 
         OutlinedButton(
-          onPressed: _isSaving || _isUploading ? null : () => Navigator.of(context).maybePop(),
+          onPressed: _isSaving ? null : () => Navigator.of(context).maybePop(),
           child: const Text('Cancel'),
         ),
 
         const SizedBox(width: 8),
 
         FilledButton.icon(
-          onPressed: _isSaving || _isUploading ? null : _submit,
+          onPressed: _isSaving ? null : _submit,
           icon: _isSaving
               ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.save_outlined),
@@ -595,7 +544,7 @@ class _AddProductPageState extends ConsumerState<AddProductPage> {
                         Align(
                           alignment: Alignment.centerRight,
                           child: FilledButton.icon(
-                            onPressed: _isSaving || _isUploading ? null : _submit,
+                            onPressed: _isSaving ? null : _submit,
                             icon: const Icon(Icons.save_outlined),
                             label: const Text('Save Product'),
                           ),

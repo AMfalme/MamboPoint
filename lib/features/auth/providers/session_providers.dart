@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/firebase_providers.dart';
 import '../../../core/utils/error_mapper.dart';
+import '../../../models/account_type.dart';
 import '../../../models/app_user.dart';
 import '../../../models/business.dart';
+import '../../../models/business_membership.dart';
 import '../../../models/user_role.dart';
 import '../data/user_repository.dart';
 
@@ -24,20 +26,155 @@ final StreamProvider<AppUser?> currentUserProfileProvider =
       return ref.watch(userRepositoryProvider).watchUser(user.uid);
     });
 
-/// Business the signed-in user belongs to.
+/// Every active business membership of the signed-in user.
 ///
-/// Null while the profile is still loading or when there is no session.
-final Provider<String?> currentBusinessIdProvider = Provider<String?>(
-  (ref) => ref.watch(currentUserProfileProvider).value?.businessId,
+/// This is the multi-tenant heart of the session: a user can belong to
+/// many businesses, with a different role in each. Membership documents
+/// are authoritative for per-business roles (matching `firestore.rules`);
+/// the profile's `businessId`/`role` pair is only a primary fallback.
+final StreamProvider<List<BusinessMembership>> currentMembershipsProvider =
+    StreamProvider<List<BusinessMembership>>((ref) {
+      final User? user = ref.watch(authStateChangesProvider).value;
+      if (user == null) {
+        return Stream<List<BusinessMembership>>.value(
+          const <BusinessMembership>[],
+        );
+      }
+      return ref.watch(userRepositoryProvider).watchMemberships(user.uid);
+    });
+
+/// The membership for the currently selected business, if any.
+class SelectedBusinessNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  /// Selects [businessId] as the active business (future switcher UI).
+  void select(String? businessId) => state = businessId;
+
+  /// Clears the selection (e.g. on sign-out).
+  void clear() => state = null;
+}
+
+/// Explicitly selected business id; `null` means "use the default".
+///
+/// The default is the profile's primary business, then the first
+/// membership. No switcher UI exists yet — this provider is the seam a
+/// future switcher will drive.
+final NotifierProvider<SelectedBusinessNotifier, String?>
+selectedBusinessIdProvider =
+    NotifierProvider<SelectedBusinessNotifier, String?>(
+      SelectedBusinessNotifier.new,
+    );
+
+/// Resolves the membership that should drive the session, or `null` when
+/// the user has no membership for the selected/primary business yet
+/// (customers, brand-new owners, signed out).
+BusinessMembership? resolveActiveMembership(
+  List<BusinessMembership> memberships,
+  String? selectedBusinessId,
+  String? primaryBusinessId,
+) {
+  BusinessMembership? byId(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final BusinessMembership membership in memberships) {
+      if (membership.businessId == id && membership.grantsAccess) {
+        return membership;
+      }
+    }
+    return null;
+  }
+
+  final BusinessMembership? selected = byId(selectedBusinessId);
+  if (selected != null) return selected;
+
+  final BusinessMembership? primary = byId(primaryBusinessId);
+  if (primary != null) return primary;
+
+  for (final BusinessMembership membership in memberships) {
+    if (membership.grantsAccess) return membership;
+  }
+  return null;
+}
+
+/// Business the signed-in user is currently operating in.
+///
+/// Resolution order: explicit selection → active membership for the
+/// profile's primary business → first active membership → the legacy
+/// primary `businessId` on the profile (pre-membership users).
+///
+/// Null while loading, when signed out, for customers, and for business
+/// owners who have not created a business yet.
+final Provider<String?> currentBusinessIdProvider = Provider<String?>((ref) {
+  final AppUser? profile = ref.watch(currentUserProfileProvider).value;
+  if (profile == null) return null;
+
+  final List<BusinessMembership> memberships =
+      ref.watch(currentMembershipsProvider).value ??
+      const <BusinessMembership>[];
+  final String? selected = ref.watch(selectedBusinessIdProvider);
+
+  final BusinessMembership? active = resolveActiveMembership(
+    memberships,
+    selected,
+    profile.businessId,
+  );
+  if (active != null) return active.businessId;
+
+  // Legacy fallback: profiles written before memberships existed.
+  final String primary = profile.businessId;
+  return primary.isEmpty ? null : primary;
+});
+
+/// The signed-in user's role *in the currently selected business*.
+///
+/// Membership wins over the profile mirror, mirroring `roleFor` in
+/// `firestore.rules`. Read from one place so permission checks are never
+/// duplicated inside widgets (spec section 23).
+final Provider<UserRole?> currentUserRoleProvider = Provider<UserRole?>((ref) {
+  final AppUser? profile = ref.watch(currentUserProfileProvider).value;
+  if (profile == null) return null;
+
+  final String? businessId = ref.watch(currentBusinessIdProvider);
+  if (businessId == null) return null;
+
+  final List<BusinessMembership> memberships =
+      ref.watch(currentMembershipsProvider).value ??
+      const <BusinessMembership>[];
+  for (final BusinessMembership membership in memberships) {
+    if (membership.businessId == businessId && membership.grantsAccess) {
+      return membership.role;
+    }
+  }
+
+  // Legacy fallback: only trust the profile mirror for its own business.
+  return profile.businessId == businessId ? profile.role : null;
+});
+
+/// The signed-in user's account type (`null` while loading/signed out).
+final Provider<AccountType?> currentAccountTypeProvider =
+    Provider<AccountType?>(
+      (ref) => ref.watch(currentUserProfileProvider).value?.accountType,
+    );
+
+/// Whether the signed-in user is a business owner (account-type based).
+///
+/// Note this is about *account type*, not current role: an owner who
+/// also staffs another business is still a business owner.
+final Provider<bool> isBusinessOwnerProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(currentAccountTypeProvider) == AccountType.businessOwner,
 );
 
-/// The signed-in user's role.
+/// Whether a business owner still needs to create their first business.
 ///
-/// Read from one place so permission checks are never duplicated or
-/// re-implemented inside widgets (spec section 23).
-final Provider<UserRole?> currentUserRoleProvider = Provider<UserRole?>(
-  (ref) => ref.watch(currentUserProfileProvider).value?.role,
-);
+/// True only for signed-in business owners with no active membership and
+/// no primary business — the state that routes to the creation flow.
+final Provider<bool> needsBusinessSetupProvider = Provider<bool>((ref) {
+  if (!ref.watch(isBusinessOwnerProvider)) return false;
+  if (ref.watch(currentBusinessIdProvider) != null) return false;
+  final AppUser? profile = ref.watch(currentUserProfileProvider).value;
+  return profile != null && profile.businessId.isEmpty;
+});
 
 /// The current tenant record, for the business name and currency.
 final StreamProvider<Business?> currentBusinessProvider =
@@ -48,6 +185,14 @@ final StreamProvider<Business?> currentBusinessProvider =
       }
       return ref.watch(userRepositoryProvider).watchBusiness(businessId);
     });
+
+/// Uid of the signed-in Firebase user, or `null` when signed out.
+///
+/// Audit stamps (`createdBy`/`updatedBy`) must use the real uid: the
+/// security rules require them to equal `request.auth.uid`.
+final Provider<String?> currentUserIdProvider = Provider<String?>(
+  (ref) => ref.watch(authStateChangesProvider).value?.uid,
+);
 
 /// Business id required by every tenant-scoped query.
 ///
@@ -74,6 +219,7 @@ final Provider<String> requireBusinessIdProvider = Provider<String>((ref) {
 /// This mirrors the membership check enforced server-side by
 /// `firestore.rules` (`roleFor(businessId)` must be non-null).
 const Set<UserRole> businessUserRoles = <UserRole>{
+  UserRole.owner,
   UserRole.super_admin,
   UserRole.admin,
   UserRole.manager,

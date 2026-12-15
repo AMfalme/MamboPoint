@@ -59,8 +59,9 @@ class AuthRepository {
   /// display name. Returns the authenticated [User] on success.
   ///
   /// Note: This method only creates the Firebase Authentication account.
-  /// Business creation and Firestore user-profile initialization should
-  /// happen separately during business onboarding.
+  /// Firestore profile creation (with the selected account type) happens
+  /// in `UserRepository.createUserProfile` immediately afterwards; this
+  /// repository stays purely about authentication.
   Future<User> signUpWithEmail({
     required String email,
     required String password,
@@ -126,7 +127,12 @@ class AuthRepository {
   /// - Android: SHA-1 fingerprint in Firebase console.
   /// - Web: OAuth 2.0 client ID configured in Firebase.
   /// - iOS: App Store ID and URL scheme in Firebase console.
-  Future<User> signInWithGoogle() async {
+  ///
+  /// [additionalUserInfo.isNewUser] on the returned credential tells the
+  /// caller whether this sign-in just created the account; callers use it
+  /// to create a Firestore profile only for brand-new Google users and
+  /// never overwrite an existing one.
+  Future<UserCredential> signInWithGoogleCredential() async {
     try {
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
 
@@ -147,7 +153,7 @@ class AuthRepository {
 
       final userCredential = await _auth.signInWithCredential(credential);
 
-      return userCredential.user!;
+      return userCredential;
     } on FirebaseAuthException catch (e, stackTrace) {
       debugPrint('FIREBASE GOOGLE SIGN-IN ERROR: ${e.code}');
       debugPrint('MESSAGE: ${e.message}');
@@ -160,6 +166,13 @@ class AuthRepository {
 
       throw mapError(e, fallbackMessage: ErrorMessages.signIn);
     }
+  }
+
+  /// Signs in with Google and returns the [User] (see
+  /// [signInWithGoogleCredential] for the new-user signal).
+  Future<User> signInWithGoogle() async {
+    final UserCredential credential = await signInWithGoogleCredential();
+    return credential.user!;
   }
 
   // ---------------------------------------------------------------------------

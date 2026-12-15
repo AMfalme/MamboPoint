@@ -12,6 +12,15 @@ class FirestorePaths {
   static const String membersCollection = 'members';
   static const String categoriesCollection = 'categories';
   static const String productsCollection = 'products';
+
+  // Business-scoped collections reserved for the multi-tenant layout.
+  // Paths are declared here so future modules never hand-roll them; the
+  // security rules currently deny access to these until their features
+  // land (member-only placeholders are in firestore.rules).
+  static const String salesCollection = 'sales';
+  static const String customersCollection = 'customers';
+  static const String inventoryMovementsCollection = 'inventory_movements';
+  static const String settingsCollection = 'settings';
   static const String countersCollection = 'counters';
   static const String skuIndexCollection = 'skuIndex';
   static const String barcodeIndexCollection = 'barcodeIndex';
@@ -33,6 +42,18 @@ class FirestorePaths {
 
   static String products(String businessId) =>
       '${business(businessId)}/$productsCollection';
+
+  static String sales(String businessId) =>
+      '${business(businessId)}/$salesCollection';
+
+  static String customers(String businessId) =>
+      '${business(businessId)}/$customersCollection';
+
+  static String inventoryMovements(String businessId) =>
+      '${business(businessId)}/$inventoryMovementsCollection';
+
+  static String settings(String businessId) =>
+      '${business(businessId)}/$settingsCollection';
 
   static String counters(String businessId) =>
       '${business(businessId)}/$countersCollection';

@@ -37,6 +37,7 @@ class ProductsPage extends ConsumerStatefulWidget {
     this.onViewProduct,
     this.onEditProduct,
     this.onToggleActive,
+    this.onDelete,
     this.onCheckout,
     this.onSelectDestination,
     this.showSidebar = true,
@@ -48,6 +49,10 @@ class ProductsPage extends ConsumerStatefulWidget {
   final ValueChanged<Product>? onViewProduct;
   final ValueChanged<Product>? onEditProduct;
   final ValueChanged<Product>? onToggleActive;
+
+  /// Soft-delete (deactivate) a product after confirmation. When null,
+  /// the internal handler (confirmation dialog + writer) is used.
+  final ValueChanged<Product>? onDelete;
 
   /// Raised by PAY NOW. Left null, the button renders disabled.
   final VoidCallback? onCheckout;
@@ -87,6 +92,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
   ValueChanged<Product>? _internalOnViewProduct;
   ValueChanged<Product>? _internalOnEditProduct;
   ValueChanged<Product>? _internalOnToggleActive;
+  ValueChanged<Product>? _internalOnDelete;
 
   @override
   void initState() {
@@ -95,6 +101,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     _internalOnViewProduct = _navigateToProductDetails;
     _internalOnEditProduct = _navigateToEditProductWithRefresh;
     _internalOnToggleActive = _toggleProductActiveInternal;
+    _internalOnDelete = _deleteProductInternal;
   }
 
   @override
@@ -380,6 +387,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                   onEdit: widget.onEditProduct ?? _internalOnEditProduct!,
                   onToggleActive:
                       widget.onToggleActive ?? _internalOnToggleActive!,
+                  onDelete: widget.onDelete ?? _internalOnDelete!,
                 ),
               );
             }
@@ -394,6 +402,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                   onEdit: widget.onEditProduct ?? _internalOnEditProduct!,
                   onToggleActive:
                       widget.onToggleActive ?? _internalOnToggleActive!,
+                  onDelete: widget.onDelete ?? _internalOnDelete!,
                   onAddToCart: widget.showTransaction
                       ? ref.read(cartProvider.notifier).add
                       : null,
@@ -421,6 +430,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                       (widget.onToggleActive ?? _internalOnToggleActive!)(
                         products[i],
                       );
+                    },
+                    onDelete: () {
+                      (widget.onDelete ?? _internalOnDelete!)(products[i]);
                     },
                   ),
                   if (i != products.length - 1)
@@ -533,13 +545,11 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
   Future<void> _toggleProductActiveInternal(Product product) async {
     if (!context.mounted) return;
 
-    final businessId = ref.read(requireBusinessIdProvider) as String?;
+    final String businessId = ref.read(requireBusinessIdProvider);
+    final String? uid = ref.read(currentUserIdProvider);
 
-    if (businessId == null || businessId.isEmpty) {
-      AppSnack.error(
-        context,
-        'Please sign in to manage products',
-      );
+    if (uid == null || uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
       return;
     }
 
@@ -547,9 +557,10 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       await ref.read(productReaderProvider).toggleProductActive(
             businessId: businessId,
             productId: product.id,
+            updatedBy: uid,
           );
 
-      if (!context.mounted) return;
+      if (!mounted) return;
 
       ref.read(productListProvider.notifier).refresh();
 
@@ -558,16 +569,82 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
         'Product status updated successfully',
       );
     } on AppException catch (error) {
-      if (!context.mounted) return;
+      if (!mounted) return;
 
       AppSnack.error(context, error.userMessage);
     } catch (_) {
-      if (!context.mounted) return;
+      if (!mounted) return;
 
       AppSnack.error(
         context,
         'Failed to update product status',
       );
+    }
+  }
+
+  /// Confirmed soft-delete: the rules deny hard deletes, so deletion
+  /// deactivates the product (it leaves the storefront/POS and stays
+  /// visible to managers under Inactive).
+  Future<void> _deleteProductInternal(Product product) async {
+    if (!mounted) return;
+    if (!ref.read(canManageProductsProvider)) {
+      AppSnack.error(context, ErrorMessages.noPermission);
+      return;
+    }
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('Delete product?'),
+        content: Text(
+          'Delete "${product.name}"? It will be deactivated and removed '
+          'from sale. The record is kept for reporting and can be '
+          'reactivated from the Inactive filter.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final String businessId = ref.read(requireBusinessIdProvider);
+    final String? uid = ref.read(currentUserIdProvider);
+
+    if (uid == null || uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
+      return;
+    }
+
+    try {
+      await ref.read(productWriterProvider).deleteProduct(
+            businessId: businessId,
+            productId: product.id,
+            updatedBy: uid,
+          );
+
+      if (!mounted) return;
+
+      ref.read(productListProvider.notifier).refresh();
+      AppSnack.success(context, 'Product deleted');
+    } on AppException catch (error) {
+      if (!mounted) return;
+      AppSnack.error(context, error.userMessage);
+    } catch (_) {
+      if (!mounted) return;
+      AppSnack.error(context, 'Failed to delete product');
     }
   }
 }

@@ -180,12 +180,21 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         children: [
                           const Flexible(child: Text("Don't have an account? ")),
                           TextButton(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const SignupPage(),
-                                ),
-                              );
+                            onPressed: () async {
+                              // Propagate a just-created business id back
+                              // so the Shop can route to the dashboard
+                              // after owner registration + setup.
+                              final String? createdBusinessId =
+                                  await Navigator.of(context).push<String>(
+                                    MaterialPageRoute<String>(
+                                      builder: (_) => const SignupPage(),
+                                    ),
+                                  );
+                              if (!mounted) return;
+                              if (createdBusinessId != null &&
+                                  Navigator.of(context).canPop()) {
+                                Navigator.of(context).pop(createdBusinessId);
+                              }
                             },
                             child: const Text('Sign up'),
                           ),

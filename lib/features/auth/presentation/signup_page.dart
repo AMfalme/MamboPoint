@@ -1,9 +1,14 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/utils/error_mapper.dart';
 import '../../../core/widgets/app_snack.dart';
+import '../../../models/account_type.dart';
+import '../../business/presentation/create_business_page.dart';
 import '../providers/auth_providers.dart';
+import '../providers/session_providers.dart';
 
 /// Sign up page with email/password and Google sign in options.
 class SignupPage extends ConsumerStatefulWidget {
@@ -19,6 +24,10 @@ class _SignupPageState extends ConsumerState<SignupPage> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   final _displayNameController = TextEditingController();
+
+  /// Registration-time account choice. Customers are the default so the
+  /// common shopper path needs no extra step.
+  AccountType _accountType = AccountType.customer;
   bool _isLoading = false;
 
   @override
@@ -35,28 +44,35 @@ class _SignupPageState extends ConsumerState<SignupPage> {
 
     setState(() => _isLoading = true);
     try {
-      final repository = ref.read(authRepositoryProvider);
-      await repository.signUpWithEmail(
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
-        displayName: _displayNameController.text.trim(),
-      );
+      final User user = await ref
+          .read(authRepositoryProvider)
+          .signUpWithEmail(
+            email: _emailController.text.trim(),
+            password: _passwordController.text.trim(),
+            displayName: _displayNameController.text.trim(),
+          );
+
+      // Persist the global profile with the selected account type. The
+      // security rules accept this self-created document only with the
+      // matching accountType/role pair.
+      await ref
+          .read(userRepositoryProvider)
+          .createUserProfile(
+            uid: user.uid,
+            email: _emailController.text.trim(),
+            displayName: _displayNameController.text.trim(),
+            accountType: _accountType,
+            serverTimestamp: FieldValue.serverTimestamp(),
+          );
+
       if (!mounted) return;
       AppSnack.success(context, 'Account created successfully!');
-      Navigator.of(context).pop();
+      await _continueAfterRegistration(isNewProfile: true);
     } on AppException catch (e) {
       if (!mounted) return;
       AppSnack.error(context, e.userMessage);
-    
-          } catch (e, stackTrace) {
-      debugPrint('SIGNUP ERROR: $e');
-      debugPrint('SIGNUP STACK TRACE: $stackTrace');
-
-      if (!mounted) return;
-      AppSnack.error(
-        context,
-        "We couldn't create your account. Check the console for details.",
-      );
+    } catch (e, stackTrace) {
+      logError(e, stackTrace, context: 'SignupPage.signUpWithEmail');
       if (!mounted) return;
       AppSnack.error(context, "We couldn't create your account. Try again.");
     } finally {
@@ -67,22 +83,74 @@ class _SignupPageState extends ConsumerState<SignupPage> {
   Future<void> _signUpWithGoogle() async {
     setState(() => _isLoading = true);
     try {
-      final repository = ref.read(authRepositoryProvider);
-      await repository.signInWithGoogle();
+      final UserCredential credential = await ref
+          .read(authRepositoryProvider)
+          .signInWithGoogleCredential();
+      final User? user = credential.user;
+      if (user == null) {
+        throw const AppException(
+          userMessage: "We couldn't sign you up with Google. Please try again.",
+          code: 'google-user-missing',
+        );
+      }
+
+      final bool isNewUser = credential.additionalUserInfo?.isNewUser ?? false;
+
+      // Only brand-new Google accounts get a profile, with the account
+      // type selected above. Returning users keep their stored profile
+      // (and account type) untouched.
+      if (isNewUser) {
+        await ref
+            .read(userRepositoryProvider)
+            .createUserProfile(
+              uid: user.uid,
+              email: user.email ?? '',
+              displayName:
+                  user.displayName ?? _displayNameController.text.trim(),
+              accountType: _accountType,
+              serverTimestamp: FieldValue.serverTimestamp(),
+            );
+      }
+
       if (!mounted) return;
       AppSnack.success(context, 'Signed up with Google.');
-      if (Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      }
+      await _continueAfterRegistration(isNewProfile: isNewUser);
     } on AppException catch (e) {
       if (!mounted) return;
       AppSnack.error(context, e.userMessage);
-    } catch (e) {
+    } catch (e, stackTrace) {
+      logError(e, stackTrace, context: 'SignupPage.signUpWithGoogle');
       if (!mounted) return;
       AppSnack.error(context,
           "We couldn't sign you up with Google. Please try again.");
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  /// Routes a freshly registered user onward.
+  ///
+  /// New business owners go straight into business creation; everyone
+  /// else (customers, returning Google users) returns to the public
+  /// Shop. If the owner cancels creation they stay signed in on the
+  /// Shop and can resume from its "Create business" action.
+  Future<void> _continueAfterRegistration({required bool isNewProfile}) async {
+    String? createdBusinessId;
+
+    if (isNewProfile && _accountType.canCreateBusiness) {
+      createdBusinessId = await Navigator.of(context).push<String>(
+        MaterialPageRoute<String>(
+          builder: (_) => const CreateBusinessPage(),
+        ),
+      );
+      if (!mounted) return;
+    }
+
+    // Pop with the new business id (when one was created) so the caller
+    // under this page — the Shop, directly or via Login — can route to
+    // the business dashboard.
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(createdBusinessId);
     }
   }
 
@@ -126,6 +194,8 @@ class _SignupPageState extends ConsumerState<SignupPage> {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 32),
+          _buildAccountTypeField(),
+          const SizedBox(height: 16),
           _buildDisplayNameField(),
           const SizedBox(height: 16),
           _buildEmailField(),
@@ -139,6 +209,53 @@ class _SignupPageState extends ConsumerState<SignupPage> {
           _buildSignInLink(),
         ],
       ),
+    );
+  }
+
+  Widget _buildAccountTypeField() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'I am registering as',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: RadioListTile<AccountType>(
+                title: const Text('Customer'),
+                subtitle: const Text('Shop for products'),
+                value: AccountType.customer,
+                groupValue: _accountType,
+                onChanged: _isLoading
+                    ? null
+                    : (AccountType? value) {
+                        if (value != null) {
+                          setState(() => _accountType = value);
+                        }
+                      },
+              ),
+            ),
+            Expanded(
+              child: RadioListTile<AccountType>(
+                title: const Text('Business Owner'),
+                subtitle: const Text('Sell & manage a shop'),
+                value: AccountType.businessOwner,
+                groupValue: _accountType,
+                onChanged: _isLoading
+                    ? null
+                    : (AccountType? value) {
+                        if (value != null) {
+                          setState(() => _accountType = value);
+                        }
+                      },
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
