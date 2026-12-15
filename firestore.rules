@@ -442,6 +442,34 @@ service cloud.firestore {
           && isMoney(item.lineTotal);
       }
 
+      // Payment facts captured at the till. Cash is completed on the
+      // spot (received >= due, change derived); M-PESA is only
+      // *recorded* against the customer's confirmation code (manual
+      // reference, never verified client-side), so its received amount
+      // equals the amount due and a normalized code is required.
+      function isValidPayment(data) {
+        return data.paymentMethod in ['mpesa', 'cash']
+          && isMoney(data.amountDue) && data.amountDue > 0
+          && isMoney(data.amountReceived)
+          && isMoney(data.changeGiven)
+          && data.paymentStatus in ['recorded', 'completed']
+          && (
+            (data.paymentMethod == 'cash'
+              && data.paymentStatus == 'completed'
+              && data.mpesaTransactionCode == null
+              && data.amountReceived >= data.amountDue
+              && data.changeGiven >= 0
+              && data.changeGiven <= 1000000000)
+            || (data.paymentMethod == 'mpesa'
+              && data.paymentStatus == 'recorded'
+              && isStr(data.mpesaTransactionCode)
+              && data.mpesaTransactionCode.size() >= 5
+              && data.mpesaTransactionCode.size() <= 32
+              && data.amountReceived == data.amountDue
+              && data.changeGiven == 0)
+          );
+      }
+
       function isValidSale(data) {
         return data.id == saleId
           && data.businessId == businessId
@@ -453,10 +481,18 @@ service cloud.firestore {
           && data.itemCount <= 500
           && isInt(data.totalQuantity) && data.totalQuantity >= 1
           && data.soldBy == uid()
+          && isValidPayment(data)
+          && isStr(data.currency) && data.currency.size() == 3
+          && data.currency == data.currency.upper()
           && isTimestamp(data.createdAt)
+          && isTimestamp(data.updatedAt)
+          && data.createdBy == uid()
           && data.keys().hasOnly([
             'id', 'businessId', 'items', 'total', 'itemCount',
-            'totalQuantity', 'soldBy', 'createdAt',
+            'totalQuantity', 'soldBy', 'paymentMethod', 'amountDue',
+            'amountReceived', 'changeGiven', 'mpesaTransactionCode',
+            'paymentStatus', 'currency', 'createdAt', 'updatedAt',
+            'createdBy',
           ]);
       }
 

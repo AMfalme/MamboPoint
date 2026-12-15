@@ -1,4 +1,3 @@
-
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart';
@@ -13,6 +12,7 @@ import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/error_state.dart';
 import '../../../core/widgets/skeletons.dart';
 import '../../../features/auth/providers/session_providers.dart';
+import '../../../features/cart/presentation/widgets/payment_dialog.dart';
 import '../../../features/cart/presentation/widgets/transaction_panel.dart';
 import '../../../features/cart/providers/cart_provider.dart';
 import '../../../features/products/presentation/add_product_page.dart';
@@ -20,6 +20,7 @@ import '../../../features/products/presentation/edit_product_page.dart';
 import '../../../features/products/presentation/product_details_page.dart';
 import '../../../features/sales/data/sale_models.dart';
 import '../../../features/sales/providers/sale_providers.dart';
+import '../../../models/business.dart';
 import '../../../models/product.dart';
 import '../domain/product_list_state.dart';
 import '../providers/product_list_provider.dart';
@@ -83,8 +84,7 @@ class ProductsPage extends ConsumerStatefulWidget {
 }
 
 class _ProductsPageState extends ConsumerState<ProductsPage> {
-  final TextEditingController _searchController =
-      TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
 
   /// Current product presentation mode.
   ProductViewMode _viewMode = ProductViewMode.grid;
@@ -136,23 +136,15 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool hasItems = !ref.watch(cartIsEmptyProvider);
 
-        final bool showTransaction =
-            widget.showTransaction && hasItems;
+        final bool showTransaction = widget.showTransaction && hasItems;
 
         final bool inline =
             showTransaction &&
-            constraints.maxWidth >=
-                AppBreakpoints.transactionInlineMinWidth;
+            constraints.maxWidth >= AppBreakpoints.transactionInlineMinWidth;
 
         final Widget row = Row(
           children: <Widget>[
-            Expanded(
-              child: _buildPage(
-                context,
-                listState,
-                canManage,
-              ),
-            ),
+            Expanded(child: _buildPage(context, listState, canManage)),
             if (inline) _buildTransactionPanel(),
           ],
         );
@@ -226,9 +218,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       },
       child: ListView(
         // AppShell already provides horizontal page padding.
-        padding: const EdgeInsets.symmetric(
-          vertical: AppSpacing.md,
-        ),
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
         children: <Widget>[
           Center(
             child: ConstrainedBox(
@@ -237,20 +227,13 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _PageHeader(
-                    onAddProduct:
-                        widget.onAddProduct ?? _navigateToAddProduct,
+                    onAddProduct: widget.onAddProduct ?? _navigateToAddProduct,
                     showAddProduct: widget.showAddProduct,
                   ),
                   const SizedBox(height: AppSpacing.md),
-                  ProductFilters(
-                    searchController: _searchController,
-                  ),
+                  ProductFilters(searchController: _searchController),
                   const SizedBox(height: AppSpacing.md),
-                  _buildContent(
-                    context,
-                    listState,
-                    canManage,
-                  ),
+                  _buildContent(context, listState, canManage),
                 ],
               ),
             ),
@@ -283,28 +266,20 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     }
 
     if (listState.isLoading && !listState.hasValue) {
-      return const _Surface(
-        child: SkeletonRows(rows: 6),
-      );
+      return const _Surface(child: SkeletonRows(rows: 6));
     }
 
     final ProductListState? state = listState.value;
 
     if (state == null) {
-      return const _Surface(
-        child: SkeletonRows(rows: 4),
-      );
+      return const _Surface(child: SkeletonRows(rows: 4));
     }
 
     if (state.isEmpty) {
       return _buildEmptyState(state);
     }
 
-    return _buildResults(
-      context,
-      state,
-      canManage,
-    );
+    return _buildResults(context, state, canManage);
   }
 
   /// Handles filtered-empty and catalogue-empty states separately.
@@ -317,9 +292,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
           message:
               'Try a different product name, SKU or barcode, or clear your '
               'filters to see everything.',
-          actionLabel: state.filter.hasQuery
-              ? 'Clear search'
-              : 'Clear filters',
+          actionLabel: state.filter.hasQuery ? 'Clear search' : 'Clear filters',
           actionIcon: Icons.filter_alt_off_outlined,
           onAction: () {
             _searchController.clear();
@@ -468,21 +441,15 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
           const SizedBox(height: AppSpacing.md),
           Center(
             child: OutlinedButton.icon(
-              onPressed: state.isLoadingMore
-                  ? null
-                  : () => _loadMore(context),
+              onPressed: state.isLoadingMore ? null : () => _loadMore(context),
               icon: state.isLoadingMore
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                      ),
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.expand_more, size: 18),
-              label: Text(
-                state.isLoadingMore ? 'Loading...' : 'Load more',
-              ),
+              label: Text(state.isLoadingMore ? 'Loading...' : 'Load more'),
             ),
           ),
         ],
@@ -518,9 +485,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     if (!context.mounted) return;
 
     Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => const AddProductPage(),
-      ),
+      MaterialPageRoute<void>(builder: (_) => const AddProductPage()),
     );
   }
 
@@ -528,15 +493,17 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
   void _navigateToProductDetails(Product product) {
     if (!context.mounted) return;
 
-    Navigator.of(context).push<Product?>(
-      MaterialPageRoute<Product?>(
-        builder: (_) => ProductDetailsPage(product: product),
-      ),
-    ).then((_) {
-      if (!context.mounted) return;
+    Navigator.of(context)
+        .push<Product?>(
+          MaterialPageRoute<Product?>(
+            builder: (_) => ProductDetailsPage(product: product),
+          ),
+        )
+        .then((_) {
+          if (!context.mounted) return;
 
-      ref.read(productListProvider.notifier).refresh();
-    });
+          ref.read(productListProvider.notifier).refresh();
+        });
   }
 
   /// Navigate to Edit Product and refresh after editing.
@@ -549,27 +516,33 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       ref.read(productListProvider.notifier).refresh();
     };
 
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => EditProductPage(
-          product: product,
-          onProductUpdated: onProductUpdated,
-        ),
-      ),
-    ).then((_) {
-      if (!context.mounted) return;
+    Navigator.of(context)
+        .push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => EditProductPage(
+              product: product,
+              onProductUpdated: onProductUpdated,
+            ),
+          ),
+        )
+        .then((_) {
+          if (!context.mounted) return;
 
-      ref.read(productListProvider.notifier).refresh();
-    });
+          ref.read(productListProvider.notifier).refresh();
+        });
   }
 
   /// Completes the open sale against Firestore.
   ///
-  /// The sale is re-priced and stock-checked transactionally by
-  /// `SaleRepository` from the live product documents — the cart's
-  /// snapshot prices are never trusted here. The cart is cleared and
-  /// the product list refreshed **only after** the transaction commits;
-  /// on failure the cart is preserved untouched and the error is shown.
+  /// Flow: PAY NOW opens the payment dialog (method + amounts) — the
+  /// sale is NEVER completed from the panel tap alone. On confirm,
+  /// the sale is re-priced and stock-checked transactionally by
+  /// `SaleRepository` from the live product documents — cart snapshot
+  /// prices are never trusted, and the captured amount due is
+  /// re-validated against the repriced total. The cart is cleared
+  /// and the product list refreshed **only after** the transaction
+  /// commits; on failure the cart (and payment entry, via the
+  /// idempotent sale id) is preserved untouched for a safe retry.
   Future<void> _completeSaleInternal() async {
     if (_isCheckingOut || !mounted) return;
 
@@ -583,7 +556,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       return;
     }
 
-    final List<CartLine> lines = ref.read(cartProvider);
+    final List<CartLine> lines = List<CartLine>.unmodifiable(
+      ref.read(cartProvider),
+    );
     if (lines.isEmpty) return;
 
     final String businessId = ref.read(requireBusinessIdProvider);
@@ -596,6 +571,23 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       );
       return;
     }
+
+    final double totalDue = lines.fold<double>(
+      0,
+      (double sum, CartLine line) => sum + line.lineTotal,
+    );
+    final String currency =
+        ref.read(currentBusinessProvider).value?.currency ??
+        Business.defaultCurrency;
+
+    // Payment capture first: cancelling here changes nothing.
+    final SalePayment? payment = await PaymentDialog.show(
+      context,
+      lines: lines,
+      totalDue: totalDue,
+      currency: currency,
+    );
+    if (payment == null || !mounted) return;
 
     // Fresh id per press; reused only if this same press is retried
     // after a failure with the cart unchanged (idempotent retry).
@@ -611,13 +603,13 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
             soldBy: uid,
             lines: lines
                 .map(
-                  (CartLine line) => (
-                    productId: line.product.id,
-                    quantity: line.quantity,
-                  ),
+                  (CartLine line) =>
+                      (productId: line.product.id, quantity: line.quantity),
                 )
                 .toList(growable: false),
             saleId: _pendingSaleId!,
+            payment: payment,
+            currency: currency,
           );
 
       // Committed: now (and only now) clear the cart and refresh stock.
@@ -626,10 +618,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
       unawaited(ref.read(productListProvider.notifier).refresh());
 
       if (!mounted) return;
-      AppSnack.success(
-        context,
-        'Sale completed — ${CurrencyFormatter.format(sale.total)}',
-      );
+      await _showSaleReceipt(sale);
     } on AppException catch (error) {
       if (!mounted) return;
       AppSnack.error(context, error.userMessage);
@@ -640,13 +629,67 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
         context,
         mapError(
           error,
-          fallbackMessage:
-              'We could not complete this sale. Please try again.',
+          fallbackMessage: 'We could not complete this sale. Please try again.',
         ).userMessage,
       );
     } finally {
       if (mounted) setState(() => _isCheckingOut = false);
     }
+  }
+
+  /// Post-commit receipt: sale id, method, recorded amount and change
+  /// (cash) / confirmation code (M-PESA). Shown only after the
+  /// transaction committed, so it can never promise a sale that did
+  /// not persist.
+  Future<void> _showSaleReceipt(Sale sale) async {
+    final SalePayment payment = sale.payment;
+    final bool isCash = payment.method == PaymentMethod.cash;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('Sale completed'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            _ReceiptRow(label: 'Sale ID', value: sale.id),
+            _ReceiptRow(label: 'Payment method', value: payment.method.label),
+            _ReceiptRow(
+              label: isCash ? 'Amount paid' : 'Amount recorded',
+              value: CurrencyFormatter.format(sale.total),
+            ),
+            if (isCash) ...<Widget>[
+              _ReceiptRow(
+                label: 'Cash received',
+                value: CurrencyFormatter.format(payment.amountReceived),
+              ),
+              _ReceiptRow(
+                label: 'Change given',
+                value: CurrencyFormatter.format(payment.changeGiven),
+              ),
+            ] else
+              _ReceiptRow(
+                label: 'M-PESA code',
+                value: payment.mpesaTransactionCode ?? '—',
+              ),
+            const SizedBox(height: 8),
+            Text(
+              isCash
+                  ? 'Change: ${CurrencyFormatter.format(payment.changeGiven)}'
+                  : 'M-PESA payment recorded (unverified) — '
+                        'code ${payment.mpesaTransactionCode} kept for reconciliation.',
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Toggle a product's active status in Firestore.
@@ -662,7 +705,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     }
 
     try {
-      await ref.read(productReaderProvider).toggleProductActive(
+      await ref
+          .read(productReaderProvider)
+          .toggleProductActive(
             businessId: businessId,
             productId: product.id,
             updatedBy: uid,
@@ -672,10 +717,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 
       ref.read(productListProvider.notifier).refresh();
 
-      AppSnack.success(
-        context,
-        'Product status updated successfully',
-      );
+      AppSnack.success(context, 'Product status updated successfully');
     } on AppException catch (error) {
       if (!mounted) return;
 
@@ -683,10 +725,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     } catch (_) {
       if (!mounted) return;
 
-      AppSnack.error(
-        context,
-        'Failed to update product status',
-      );
+      AppSnack.error(context, 'Failed to update product status');
     }
   }
 
@@ -737,7 +776,9 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     }
 
     try {
-      await ref.read(productWriterProvider).deleteProduct(
+      await ref
+          .read(productWriterProvider)
+          .deleteProduct(
             businessId: businessId,
             productId: product.id,
             updatedBy: uid,
@@ -760,10 +801,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
 /// Page-specific heading.
 /// Global branding and navigation are provided by AppShell.
 class _PageHeader extends StatelessWidget {
-  const _PageHeader({
-    required this.onAddProduct,
-    required this.showAddProduct,
-  });
+  const _PageHeader({required this.onAddProduct, required this.showAddProduct});
 
   final VoidCallback? onAddProduct;
   final bool showAddProduct;
@@ -782,18 +820,18 @@ class _PageHeader extends StatelessWidget {
             Text(
               'Products',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    height: 1.2,
-                  ),
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                height: 1.2,
+              ),
             ),
             const SizedBox(height: 2),
             Text(
               'Manage your inventory and product information',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.35,
+              ),
             ),
           ],
         );
@@ -807,9 +845,7 @@ class _PageHeader extends StatelessWidget {
               horizontal: AppSpacing.lg,
               vertical: 10,
             ),
-            textStyle: const TextStyle(
-              fontWeight: FontWeight.w600,
-            ),
+            textStyle: const TextStyle(fontWeight: FontWeight.w600),
           ),
         );
 
@@ -822,10 +858,7 @@ class _PageHeader extends StatelessWidget {
             children: <Widget>[
               title,
               const SizedBox(height: AppSpacing.sm),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: addButton,
-              ),
+              Align(alignment: Alignment.centerLeft, child: addButton),
             ],
           );
         }
@@ -918,12 +951,46 @@ class _ResultSummary extends StatelessWidget {
           const SizedBox(
             width: 12,
             height: 12,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-            ),
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ],
       ],
+    );
+  }
+}
+
+/// One label/value line on the sale receipt dialog.
+class _ReceiptRow extends StatelessWidget {
+  const _ReceiptRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: <Widget>[
+          Text(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const Spacer(),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

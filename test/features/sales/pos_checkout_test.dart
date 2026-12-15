@@ -75,8 +75,10 @@ class _CatalogueReader implements ProductReader {
 
   @override
   @override
-  Future<List<Product>> fetchPublicProducts({String? categoryId, int limit = 50}) async =>
-      throw StateError('not used in this test');
+  Future<List<Product>> fetchPublicProducts({
+    String? categoryId,
+    int limit = 50,
+  }) async => throw StateError('not used in this test');
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
@@ -97,6 +99,8 @@ class _FakeSaleRepository implements SaleRepository {
   Sale? lastSale;
   String? lastBusinessId;
   String? lastSoldBy;
+  SalePayment? lastPayment;
+  String? lastCurrency;
   List<({String productId, int quantity})>? lastLines;
   int calls = 0;
   bool failNextCall = false;
@@ -109,11 +113,15 @@ class _FakeSaleRepository implements SaleRepository {
     required String soldBy,
     required List<({String productId, int quantity})> lines,
     required String saleId,
+    required SalePayment payment,
+    String currency = 'KES',
   }) async {
     calls++;
     lastBusinessId = businessId;
     lastSoldBy = soldBy;
     lastLines = lines;
+    lastPayment = payment;
+    lastCurrency = currency;
 
     if (completedSaleIds.contains(saleId)) {
       return lastSale!;
@@ -172,6 +180,15 @@ class _FakeSaleRepository implements SaleRepository {
       stockMutations[found.id] = (stockMutations[found.id] ?? 0) + 1;
     }
 
+    // Mirror the real repository: the captured amount due must match
+    // the repriced total.
+    if ((payment.amountDue - total).abs() > 0.005) {
+      throw const AppException(
+        userMessage: 'The total changed. Please review and try again.',
+        code: 'payment-total-mismatch',
+      );
+    }
+
     completedSaleIds.add(saleId);
     lastSale = Sale(
       id: saleId,
@@ -181,6 +198,8 @@ class _FakeSaleRepository implements SaleRepository {
       itemCount: items.length,
       totalQuantity: totalQuantity,
       soldBy: soldBy,
+      payment: payment,
+      currency: currency,
     );
     return lastSale!;
   }
@@ -212,7 +231,6 @@ Map<String, List<Product>> catalogue() => <String, List<Product>>{
     _product('b1', name: 'Other Shop Goods', price: 500, stock: 3),
   ],
 };
-
 
 void main() {
   setUpAll(() async {
@@ -379,7 +397,9 @@ void main() {
     await settle(tester);
 
     // Add two tomatoes from the grid tile.
-    final Finder addTomatoes = find.byTooltip('Add Fresh Tomatoes to transaction');
+    final Finder addTomatoes = find.byTooltip(
+      'Add Fresh Tomatoes to transaction',
+    );
     await tester.ensureVisible(addTomatoes.first);
     await tester.pump();
     await tester.tap(addTomatoes.first);
@@ -392,6 +412,19 @@ void main() {
     expect(find.textContaining('240'), findsWidgets);
 
     await tester.tap(find.text('PAY NOW'));
+    await settle(tester);
+
+    // PAY NOW opens the payment dialog; nothing is recorded yet.
+    expect(find.text('Complete payment'), findsOneWidget);
+    expect(sales.calls, 0);
+
+    // Pay cash 1000 against a 240 total -> 760 change.
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Amount received'),
+      '1000',
+    );
+    await settle(tester);
+    await tester.tap(find.text('Confirm payment'));
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 600));
     await settle(tester);
@@ -407,8 +440,20 @@ void main() {
     expect(sales.lastSale?.total, 240);
     expect(sales.stockMutations['a1'], 1);
 
-    // Success confirmation shown; cart cleared (panel gone).
-    expect(find.textContaining('Sale completed'), findsOneWidget);
+    // Payment recorded: cash 1000 received, 760 change, completed.
+    expect(sales.lastPayment?.method, PaymentMethod.cash);
+    expect(sales.lastPayment?.amountDue, 240);
+    expect(sales.lastPayment?.amountReceived, 1000);
+    expect(sales.lastPayment?.changeGiven, 760);
+    expect(sales.lastPayment?.status, PaymentStatus.completed);
+    expect(sales.lastPayment?.mpesaTransactionCode, isNull);
+    expect(sales.lastCurrency, 'KES');
+
+    // Receipt shown; cart cleared (panel gone).
+    expect(find.text('Sale completed'), findsOneWidget);
+    expect(find.textContaining('Change given'), findsWidgets);
+    await tester.tap(find.text('Done'));
+    await settle(tester);
     expect(find.text('PAY NOW'), findsNothing);
   });
 
@@ -420,13 +465,22 @@ void main() {
     await pumpProducts(tester, overrides: overridesFor(businessId: _bizA));
     await settle(tester);
 
-    final Finder addTomatoes = find.byTooltip('Add Fresh Tomatoes to transaction');
+    final Finder addTomatoes = find.byTooltip(
+      'Add Fresh Tomatoes to transaction',
+    );
     await tester.ensureVisible(addTomatoes.first);
     await tester.pump();
     await tester.tap(addTomatoes.first);
     await settle(tester);
 
     await tester.tap(find.text('PAY NOW'));
+    await settle(tester);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Amount received'),
+      '120',
+    );
+    await settle(tester);
+    await tester.tap(find.text('Confirm payment'));
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 600));
     await settle(tester);
@@ -439,19 +493,28 @@ void main() {
 
     // Retry now succeeds (same idempotency key path) and clears.
     // Dismiss the error snackbar first so it cannot intercept the tap.
-    ScaffoldMessenger.of(
-      tester.element(find.text('PAY NOW')),
-    ).hideCurrentSnackBar();
+    ScaffoldMessenger.of(tester.element(find.text('PAY NOW')))
+        .hideCurrentSnackBar();
     await settle(tester);
     await tester.ensureVisible(find.text('PAY NOW').first);
     await tester.pump();
     await tester.tap(find.text('PAY NOW'));
+    await settle(tester);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Amount received'),
+      '120',
+    );
+    await settle(tester);
+    await tester.tap(find.text('Confirm payment'));
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 600));
     await settle(tester);
 
     expect(sales.calls, 2);
     expect(sales.lastSale?.total, 120);
+    expect(find.text('Sale completed'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await settle(tester);
     expect(find.text('PAY NOW'), findsNothing);
   });
 
@@ -465,6 +528,7 @@ void main() {
         (productId: 'a1', quantity: 1),
       ],
       saleId: 'sale-fixed-1',
+      payment: SalePayment.cash(amountDue: 120, amountReceived: 120),
     );
     final int mutationsAfterFirst = sales.stockMutations['a1'] ?? 0;
 
@@ -475,6 +539,7 @@ void main() {
         (productId: 'a1', quantity: 1),
       ],
       saleId: 'sale-fixed-1',
+      payment: SalePayment.cash(amountDue: 120, amountReceived: 120),
     );
 
     expect(second.id, first.id);
@@ -493,6 +558,7 @@ void main() {
           (productId: 'b1', quantity: 1),
         ],
         saleId: 'sale-cross-1',
+        payment: SalePayment.cash(amountDue: 500, amountReceived: 500),
       ),
       throwsA(
         isA<AppException>().having(
@@ -513,7 +579,9 @@ void main() {
     );
     await settle(tester);
 
-    final Finder addTomatoes = find.byTooltip('Add Fresh Tomatoes to transaction');
+    final Finder addTomatoes = find.byTooltip(
+      'Add Fresh Tomatoes to transaction',
+    );
     await tester.ensureVisible(addTomatoes.first);
     await tester.pump();
     await tester.tap(addTomatoes.first);

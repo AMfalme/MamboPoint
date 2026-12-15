@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/firestore_paths.dart';
+import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/error_mapper.dart';
 import '../../../models/product.dart';
 import 'sale_models.dart';
@@ -31,6 +32,12 @@ class SaleRepository {
 
   /// Completes a sale for [businessId] from [lines] (`(productId, qty)`).
   ///
+  /// [payment] carries the cash/M-PESA facts captured by the payment
+  /// form. Its `amountDue` is re-validated against the transactional
+  /// total inside the transaction (prices may have moved since the
+  /// form was filled) — a mismatch aborts with `payment-total-mismatch`
+  /// and the cart is preserved for correction/retry.
+  ///
   /// [saleId] must be a fresh unique id per *attempted* checkout (the
   /// caller generates it once per PAY NOW press and reuses it only for
   /// retries of that same press). Returns the saved (or previously
@@ -40,39 +47,71 @@ class SaleRepository {
     required String soldBy,
     required List<({String productId, int quantity})> lines,
     required String saleId,
+    required SalePayment payment,
+    String currency = 'KES',
   }) async {
     _validateCheckoutInputs(
       businessId: businessId,
       soldBy: soldBy,
       lines: lines,
       saleId: saleId,
+      payment: payment,
     );
+    final String resolvedCurrency = currency.trim().toUpperCase();
+    if (resolvedCurrency.length != 3) {
+      throw const AppException(
+        userMessage: 'We could not start this sale. Please try again.',
+        code: 'invalid-currency',
+      );
+    }
 
     final DocumentReference<Map<String, dynamic>> saleRef = _firestore
         .collection(FirestorePaths.sales(businessId))
         .doc(saleId);
 
+    // DIAGNOSTIC (completeSale): label the failing stage so a
+    // permission-denied can be attributed (business read vs product
+    // reads vs sale/movement writes). Declared before try so the catch
+    // can read it; operation names + Firebase codes only.
+    String step = 'step0:prepare';
     try {
       return await _firestore.runTransaction<Sale>((
         Transaction transaction,
       ) async {
         // Idempotency: this sale id already completed — return it as-is
         // without touching stock again.
+        step = 'step1:check-existing-sale';
         final DocumentSnapshot<Map<String, dynamic>> existingSale =
             await transaction.get(saleRef);
         if (existingSale.exists) {
           return Sale.fromDocument(existingSale);
         }
 
+        // Currency comes from the tenant document (never the client
+        // form); a legacy/missing business falls back to KES.
+        step = 'step2:read-business-currency';
+        final DocumentSnapshot<Map<String, dynamic>> businessDoc =
+            await transaction.get(
+              _firestore
+                  .collection(FirestorePaths.businessesCollection)
+                  .doc(businessId),
+            );
+        final String docCurrency =
+            ((businessDoc.data()?['currency'] as String?) ?? '')
+                .trim()
+                .toUpperCase();
+        final String saleCurrency = docCurrency.length == 3
+            ? docCurrency
+            : resolvedCurrency;
+
         final List<SaleItem> items = <SaleItem>[];
         double total = 0;
         int totalQuantity = 0;
 
         for (final ({String productId, int quantity}) line in lines) {
-          final DocumentReference<Map<String, dynamic>> productRef =
-              _firestore
-                  .collection(FirestorePaths.products(businessId))
-                  .doc(line.productId);
+          final DocumentReference<Map<String, dynamic>> productRef = _firestore
+              .collection(FirestorePaths.products(businessId))
+              .doc(line.productId);
 
           final DocumentSnapshot<Map<String, dynamic>> snapshot =
               await transaction.get(productRef);
@@ -112,10 +151,9 @@ class SaleRepository {
             'updatedBy': soldBy,
           });
 
-          final DocumentReference<Map<String, dynamic>> movementRef =
-              _firestore
-                  .collection(FirestorePaths.inventoryMovements(businessId))
-                  .doc();
+          final DocumentReference<Map<String, dynamic>> movementRef = _firestore
+              .collection(FirestorePaths.inventoryMovements(businessId))
+              .doc();
 
           transaction.set(
             movementRef,
@@ -132,6 +170,20 @@ class SaleRepository {
           );
         }
 
+        // Payment integrity: the form's amount due must equal the
+        // freshly repriced total. Prices moving mid-checkout abort
+        // here (nothing has committed yet) instead of recording a
+        // sale for the wrong amount.
+        if ((payment.amountDue - total).abs() > 0.005) {
+          throw AppException(
+            userMessage:
+                'The total changed (${CurrencyFormatter.format(total)}). '
+                'Please review and try again.',
+            code: 'payment-total-mismatch',
+          );
+        }
+
+        step = 'step4:write-sale';
         final Sale sale = Sale(
           id: saleId,
           businessId: businessId,
@@ -140,11 +192,15 @@ class SaleRepository {
           itemCount: items.length,
           totalQuantity: totalQuantity,
           soldBy: soldBy,
+          payment: payment,
+          currency: saleCurrency,
         );
 
         transaction.set(
           saleRef,
-          sale.toMap()..['createdAt'] = FieldValue.serverTimestamp(),
+          sale.toMap()
+            ..['createdAt'] = FieldValue.serverTimestamp()
+            ..['updatedAt'] = FieldValue.serverTimestamp(),
         );
 
         return sale;
@@ -152,75 +208,122 @@ class SaleRepository {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
-      logError(error, stackTrace, context: 'SaleRepository.completeSale');
-      throw mapError(
+      final String? firebaseCode = error is FirebaseException
+          ? error.code
+          : null;
+      logError(
+        error,
+        stackTrace,
+        context:
+            'SaleRepository.completeSale '
+            '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
+        data: <String, Object?>{
+          'businessId': businessId,
+          'saleId': saleId,
+          'paymentMethod': payment.method.value,
+        },
+      );
+      final AppException mapped = mapError(
         error,
         fallbackMessage: 'We could not complete this sale. Please try again.',
       );
+      if (firebaseCode != null &&
+          mapped.code != firebaseCode &&
+          mapped.technicalMessage == null) {
+        throw AppException(
+          userMessage: mapped.userMessage,
+          technicalMessage: error.toString(),
+          code: firebaseCode,
+        );
+      }
+      throw mapped;
     }
   }
 
-/// Validates checkout inputs before any Firestore access.
-void _validateCheckoutInputs({
-  required String businessId,
-  required String soldBy,
-  required List<({String productId, int quantity})> lines,
-  required String saleId,
-}) {
-  _requireBusinessId(businessId);
-  if (soldBy.trim().isEmpty) {
-    throw const AppException(
-      userMessage: ErrorMessages.sessionExpired,
-      code: 'no-session',
-    );
-  }
-  if (saleId.trim().isEmpty) {
-    throw const AppException(
-      userMessage: 'We could not start this sale. Please try again.',
-      code: 'missing-sale-id',
-    );
-  }
-  if (lines.isEmpty) {
-    throw const AppException(
-      userMessage: 'Add at least one product before completing the sale.',
-      code: 'empty-sale',
-    );
-  }
-  for (final ({String productId, int quantity}) line in lines) {
-    if (line.productId.trim().isEmpty || line.quantity < 1) {
+  /// Validates checkout inputs before any Firestore access.
+  void _validateCheckoutInputs({
+    required String businessId,
+    required String soldBy,
+    required List<({String productId, int quantity})> lines,
+    required String saleId,
+    required SalePayment payment,
+  }) {
+    if (payment.amountDue <= 0) {
       throw const AppException(
-        userMessage: 'One of the items in your cart is invalid.',
-        code: 'invalid-sale-line',
+        userMessage: 'The amount due is invalid. Please review your cart.',
+        code: 'invalid-payment',
+      );
+    }
+    if (payment.method == PaymentMethod.cash) {
+      if (payment.amountReceived <= 0 ||
+          payment.amountReceived < payment.amountDue) {
+        throw const AppException(
+          userMessage: 'Cash received must be at least the total payable.',
+          code: 'insufficient-cash',
+        );
+      }
+    } else if (!SalePayment.isValidMpesaCode(
+      payment.mpesaTransactionCode ?? '',
+    )) {
+      throw const AppException(
+        userMessage:
+            'Enter a valid M-PESA confirmation code (5-32 letters/digits).',
+        code: 'invalid-mpesa-code',
+      );
+    }
+    _requireBusinessId(businessId);
+    if (soldBy.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+      );
+    }
+    if (saleId.trim().isEmpty) {
+      throw const AppException(
+        userMessage: 'We could not start this sale. Please try again.',
+        code: 'missing-sale-id',
+      );
+    }
+    if (lines.isEmpty) {
+      throw const AppException(
+        userMessage: 'Add at least one product before completing the sale.',
+        code: 'empty-sale',
+      );
+    }
+    for (final ({String productId, int quantity}) line in lines) {
+      if (line.productId.trim().isEmpty || line.quantity < 1) {
+        throw const AppException(
+          userMessage: 'One of the items in your cart is invalid.',
+          code: 'invalid-sale-line',
+        );
+      }
+    }
+  }
+
+  /// Rejects lines that cannot be sold from the *current* Firestore doc.
+  void _requireSellable(Product product, int quantity) {
+    if (!product.isActive) {
+      throw AppException(
+        userMessage: '${product.name} is no longer available for sale.',
+        code: 'product-inactive',
+      );
+    }
+    if (quantity > product.stockQuantity) {
+      throw AppException(
+        userMessage:
+            'Not enough stock for ${product.name}. '
+            'Only ${product.stockQuantity} available.',
+        code: 'insufficient-stock',
       );
     }
   }
-}
 
-/// Rejects lines that cannot be sold from the *current* Firestore doc.
-void _requireSellable(Product product, int quantity) {
-  if (!product.isActive) {
-    throw AppException(
-      userMessage: '${product.name} is no longer available for sale.',
-      code: 'product-inactive',
-    );
+  void _requireBusinessId(String businessId) {
+    if (businessId.trim().isEmpty) {
+      throw const AppException(
+        userMessage: ErrorMessages.sessionExpired,
+        code: 'no-session',
+      );
+    }
   }
-  if (quantity > product.stockQuantity) {
-    throw AppException(
-      userMessage:
-          'Not enough stock for ${product.name}. '
-          'Only ${product.stockQuantity} available.',
-      code: 'insufficient-stock',
-    );
-  }
-}
-
-void _requireBusinessId(String businessId) {
-  if (businessId.trim().isEmpty) {
-    throw const AppException(
-      userMessage: ErrorMessages.sessionExpired,
-      code: 'no-session',
-    );
-  }
-}
-
 }
