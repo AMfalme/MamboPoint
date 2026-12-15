@@ -44,6 +44,12 @@ class BusinessCreationRepository {
     required String contactPhone,
     String? address,
   }) async {
+    // DIAGNOSTIC (bootstrap): step names are logged on failure so a
+    // permission-denied can be attributed to the exact operation.
+    // Safe to keep: only operation names + Firebase codes are logged.
+    // Declared before the try block so the catch block can read it.
+    String step = 'step1:create-business';
+
     try {
       final FieldValue now = FieldValue.serverTimestamp();
 
@@ -66,6 +72,7 @@ class BusinessCreationRepository {
       );
 
       // Step 2 — the founding owner membership.
+      step = 'step2:ensure-owner-membership';
       await _ensureOwnerMembership(
         businessId: businessId,
         uid: uid,
@@ -73,6 +80,7 @@ class BusinessCreationRepository {
       );
 
       // Step 3 — link the primary-business mirror on the profile.
+      step = 'step3:link-primary-business';
       await linkPrimaryBusiness(
         uid: uid,
         businessId: businessId,
@@ -83,10 +91,17 @@ class BusinessCreationRepository {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
+      // DIAGNOSTIC (bootstrap): `step` is assigned inline above; the
+      // Firebase code (e.g. permission-denied) is included when present.
+      final String? firebaseCode = error is FirebaseException
+          ? error.code
+          : null;
       logError(
         error,
         stackTrace,
-        context: 'BusinessCreationRepository.createBusinessForOwner',
+        context:
+            'BusinessCreationRepository.createBusinessForOwner '
+            '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
       );
       throw mapError(
         error,

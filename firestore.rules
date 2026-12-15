@@ -207,12 +207,8 @@ service cloud.firestore {
       }
 
       allow read: if isMember(businessId)
-        || (
-          isSignedIn()
-          && uid() == memberId
-          && businessExists(businessId)
-          && businessData(businessId).ownerId == uid()
-        );
+        || (isSignedIn() && resource.data.ownerId == uid());
+
       // Self-serve bootstrap: a signed-in user may register a business they
       // own. This cannot hijack an existing tenant because ownerId is forced
       // to equal the caller and the document id must be new.
@@ -393,7 +389,21 @@ service cloud.firestore {
           && businessData(businessId).ownerId == uid();
       }
 
-      allow read: if isMember(businessId);
+      // Initial owner bootstrap read: before the founding membership
+      // exists, the creator is not yet a member, so `isMember` cannot
+      // authorize the existence check in `_ensureOwnerMembership`.
+      // Allow only the caller to read *their own* membership document,
+      // and only when the just-created business's ownerId is the caller.
+      // Listing other members' documents still requires membership.
+      function canReadOwnBootstrapMembership() {
+        return isSignedIn()
+          && uid() == memberId
+          && businessExists(businessId)
+          && businessData(businessId).ownerId == uid();
+      }
+
+      allow read: if isMember(businessId)
+        || canReadOwnBootstrapMembership();
 
       allow create: if isValidMemberDoc()
         && (canManageBusiness(businessId) || isOwnerBootstrap());
