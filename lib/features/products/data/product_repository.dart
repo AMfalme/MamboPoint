@@ -336,14 +336,22 @@ class ProductRepository implements ProductReader, ProductWriter {
     Object? cursor,
     int limit = ProductQueryLimits.pageSize,
   }) async {
+    // DIAGNOSTIC (fetchProducts): label the failing sub-operation so a
+    // permission-denied / failed-precondition (missing composite index)
+    // can be attributed without guessing. The catch log carries the
+    // Firebase code (e.g. `failed-precondition` for a missing index,
+    // with the index-creation URL in the message).
+    String step = 'step0:prepare';
     try {
       if (filter.hasQuery) {
+        step = 'step1:search';
         return await _fetchSearchResults(
           businessId: businessId,
           filter: filter,
         );
       }
 
+      step = 'step1:filtered-page';
       return await _fetchFilteredPage(
         businessId: businessId,
         filter: filter,
@@ -353,9 +361,37 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
-      logError(error, stackTrace, context: 'ProductRepository.fetchProducts');
+      final String? firebaseCode = error is FirebaseException
+          ? error.code
+          : null;
+      logError(
+        error,
+        stackTrace,
+        context:
+            'ProductRepository.fetchProducts '
+            '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
+        data: <String, Object?>{
+          'businessId': businessId,
+          'query': filter.query,
+          'status': filter.status.name,
+          'sort': filter.sort.name,
+        },
+      );
 
-      throw mapError(error, fallbackMessage: ErrorMessages.loadProducts);
+      final AppException mapped = mapError(
+        error,
+        fallbackMessage: ErrorMessages.loadProducts,
+      );
+      if (firebaseCode != null &&
+          mapped.code != firebaseCode &&
+          mapped.technicalMessage == null) {
+        throw AppException(
+          userMessage: mapped.userMessage,
+          technicalMessage: error.toString(),
+          code: firebaseCode,
+        );
+      }
+      throw mapped;
     }
   }
 
@@ -415,6 +451,7 @@ class ProductRepository implements ProductReader, ProductWriter {
     String? categoryId,
     int limit = ProductQueryLimits.searchCombinedLimit,
   }) async {
+    String step = 'step0:build-query';
     try {
       Query<Map<String, dynamic>> query = _firestore
           .collectionGroup(FirestorePaths.productsCollection)
@@ -425,13 +462,16 @@ class ProductRepository implements ProductReader, ProductWriter {
         query = query.where('categoryId', isEqualTo: categoryId);
       }
 
+      step = 'step1:collection-group-get';
       final QuerySnapshot<Map<String, dynamic>> snapshot = await query
           .limit(limit)
           .get();
 
+      step = 'step2:parse-and-redact';
       final List<Product> products = snapshot.docs
           .map(Product.fromDocument)
           .where((Product p) => p.isPubliclyVisible)
+          .map(redactForPublicShop)
           .toList(growable: false);
 
       products.sort(
@@ -441,14 +481,82 @@ class ProductRepository implements ProductReader, ProductWriter {
     } on AppException {
       rethrow;
     } catch (error, stackTrace) {
+      final String? firebaseCode = error is FirebaseException
+          ? error.code
+          : null;
       logError(
         error,
         stackTrace,
-        context: 'ProductRepository.fetchPublicProducts',
+        context:
+            'ProductRepository.fetchPublicProducts '
+            '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
+        data: <String, Object?>{
+          'categoryId': categoryId,
+          'limit': limit,
+          'hasCategoryFilter': categoryId != null && categoryId.isNotEmpty,
+        },
       );
-      throw mapError(error, fallbackMessage: ErrorMessages.loadProducts);
+      final AppException mapped = mapError(
+        error,
+        fallbackMessage: ErrorMessages.loadProducts,
+      );
+      if (firebaseCode != null &&
+          mapped.code != firebaseCode &&
+          mapped.technicalMessage == null) {
+        throw AppException(
+          userMessage: mapped.userMessage,
+          technicalMessage: error.toString(),
+          code: firebaseCode,
+        );
+      }
+      throw mapped;
     }
   }
+
+  /// Storefront-safe projection of a publicly-visible product.
+  ///
+  /// Collection-group reads return whole documents (rules cannot strip
+  /// fields), so the client drops business-private data before it can
+  /// reach shop widgets/cart storage: cost price, low-stock threshold,
+  /// owner uid, audit stamps, internal Cloudinary ids/metadata and
+  /// search tokens. Selling price, name, SKU, unit, category snapshot,
+  /// description, the public image delivery URL and the on-hand count
+  /// (which the storefront displays and caps the guest cart by) remain.
+  ///
+  /// NOTE: this is defence-in-depth for the app layer only. The raw
+  /// Firestore response still contains the dropped fields to anyone who
+  /// queries the API directly; a leak-free storefront needs a separate
+  /// public projection collection (see `docs/FIRESTORE_DATA_MODEL.md`).
+  static Product redactForPublicShop(Product product) => Product(
+    id: product.id,
+    businessId: product.businessId,
+    ownerId: '',
+    name: product.name,
+    sku: product.sku,
+    categoryId: product.categoryId,
+    categoryName: product.categoryName,
+    description: product.description,
+    unit: product.unit,
+    purchasePrice: 0,
+    sellingPrice: product.sellingPrice,
+    stockQuantity: product.stockQuantity,
+    lowStockThreshold: 0,
+    imageUrl: product.imageUrl,
+    // Internal Cloudinary ids / metadata are dropped; the delivery
+    // URL above is all the storefront needs.
+    imagePublicId: null,
+    imageFormat: null,
+    imageWidth: null,
+    imageHeight: null,
+    imageResourceType: null,
+    isActive: product.isActive,
+    isPublic: product.isPublic,
+    createdAt: null,
+    updatedAt: null,
+    createdBy: null,
+    updatedBy: null,
+    nameTokens: const <String>[],
+  );
 
   /// Watches a single product.
   Stream<Product?> watchProduct({

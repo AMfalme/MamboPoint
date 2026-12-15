@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import '../../../models/category.dart';
 import '../../../models/product.dart';
 import '../../../core/providers/firebase_providers.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/error_mapper.dart';
 import '../../../core/widgets/app_snack.dart';
 import '../../../features/shop/providers/shop_providers.dart';
 import '../../../features/shop/providers/cart_provider.dart';
@@ -68,7 +68,9 @@ class _ShopPageState extends ConsumerState<ShopPage> {
                       : 'No product description available.',
                 ),
                 const SizedBox(height: 16),
-                Text('Price: ${CurrencyFormatter.format(product.sellingPrice)}'),
+                Text(
+                  'Price: ${CurrencyFormatter.format(product.sellingPrice)}',
+                ),
                 const SizedBox(height: 8),
                 Text(
                   'Availability: ${inStock ? 'In stock' : 'Out of stock'}'
@@ -90,7 +92,9 @@ class _ShopPageState extends ConsumerState<ShopPage> {
             if (inStock)
               FilledButton(
                 onPressed: () {
-                  ref.read(cartProvider.notifier).addItem(
+                  ref
+                      .read(cartProvider.notifier)
+                      .addItem(
                         productId: product.id,
                         productName: product.name,
                         sku: product.sku,
@@ -100,10 +104,7 @@ class _ShopPageState extends ConsumerState<ShopPage> {
                         stockQuantity: product.stockQuantity,
                       );
                   Navigator.of(dialogContext).pop();
-                  AppSnack.success(
-                    context,
-                    'Added ${product.name} to cart',
-                  );
+                  AppSnack.success(context, 'Added ${product.name} to cart');
                 },
                 child: const Text('Add to Cart'),
               ),
@@ -116,16 +117,13 @@ class _ShopPageState extends ConsumerState<ShopPage> {
   void _runDebouncedSearch(String query) {
     _debounce?.cancel();
 
-    _debounce = Timer(
-      const Duration(milliseconds: 500),
-      () {
-        if (!mounted) return;
+    _debounce = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
 
-        setState(() {
-          _searchQuery = query.trim().toLowerCase();
-        });
-      },
-    );
+      setState(() {
+        _searchQuery = query.trim().toLowerCase();
+      });
+    });
   }
 
   @override
@@ -148,28 +146,29 @@ class _ShopPageState extends ConsumerState<ShopPage> {
     // Authorised business users get a clear way into their dashboard.
     // Customers are shoppers only, so they keep the guest actions hidden
     // once signed in without being offered the private area.
-    final bool showDashboard = widget.onOpenDashboard != null &&
+    final bool showDashboard =
+        widget.onOpenDashboard != null &&
         isBusinessUserRole(ref.watch(currentUserRoleProvider));
 
     // Business owners who have not created a business yet (e.g. they
     // cancelled during registration) can start setup from here. This
     // does not apply to customers or signed-out visitors.
-    final bool showCreateBusiness = widget.onOpenDashboard != null &&
-        ref.watch(needsBusinessSetupProvider);
+    final bool showCreateBusiness =
+        widget.onOpenDashboard != null && ref.watch(needsBusinessSetupProvider);
 
-  final List<Product> products =
-    productsAsync.when(
-      data: (innerAsync) => innerAsync.when(
-        data: (items) => items,
-        loading: () => <Product>[],
-        error: (_, __) => <Product>[],
-      ),
+    // productAsyncProvider is now a plain FutureProvider<List<Product>>:
+    // a single-layer AsyncValue. Errors surface here as the provider's
+    // own AsyncError (handled by the error sliver below) instead of
+    // being silently swallowed into an empty list. categoryAsyncProvider
+    // still returns AsyncValue-wrapped data by design (it derives from
+    // the products future), so its inner unwrap stays.
+    final List<Product> products = productsAsync.when(
+      data: (items) => items,
       loading: () => <Product>[],
       error: (_, __) => <Product>[],
     );
 
-final List<Category> categories =
-    categoriesAsync.when(
+    final List<Category> categories = categoriesAsync.when(
       data: (innerAsync) => innerAsync.when(
         data: (items) => items,
         loading: () => <Category>[],
@@ -183,13 +182,15 @@ final List<Category> categories =
       final name = product.name.toLowerCase();
       final sku = product.sku.toLowerCase();
 
-      final matchesSearch = _searchQuery.isEmpty ||
+      final matchesSearch =
+          _searchQuery.isEmpty ||
           name.contains(_searchQuery) ||
           sku.contains(_searchQuery);
 
       // Category filtering is applied only when the product model
       // exposes a categoryId. Verify the field in product.dart.
-      final matchesCategory = _selectedCategoryId == null ||
+      final matchesCategory =
+          _selectedCategoryId == null ||
           product.categoryId == _selectedCategoryId;
 
       return matchesSearch && matchesCategory;
@@ -203,11 +204,8 @@ final List<Category> categories =
             tooltip: 'Shopping Cart',
             icon: const Icon(Icons.shopping_cart),
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const CartPage(),
-                ),
-              );
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const CartPage()));
             },
           ),
 
@@ -215,18 +213,15 @@ final List<Category> categories =
           if (showLogin) ...<Widget>[
             TextButton(
               onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const LoginPage(),
-                  ),
-                );
+                Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => const LoginPage()));
               },
               child: const Text('Sign In'),
             ),
             TextButton(
               onPressed: () async {
-                final String? createdBusinessId =
-                    await Navigator.of(context).push<String>(
+                final String? createdBusinessId = await Navigator.of(context)
+                    .push<String>(
                       MaterialPageRoute<String>(
                         builder: (_) => const SignupPage(),
                       ),
@@ -246,11 +241,12 @@ final List<Category> categories =
           if (showCreateBusiness)
             TextButton.icon(
               onPressed: () async {
-                final String? businessId = await Navigator.of(context).push<String>(
-                  MaterialPageRoute<String>(
-                    builder: (_) => const CreateBusinessPage(),
-                  ),
-                );
+                final String? businessId = await Navigator.of(context)
+                    .push<String>(
+                      MaterialPageRoute<String>(
+                        builder: (_) => const CreateBusinessPage(),
+                      ),
+                    );
                 if (businessId != null && context.mounted) {
                   widget.onOpenDashboard?.call();
                 }
@@ -318,8 +314,7 @@ final List<Category> categories =
                     ),
                     ...categories.map(
                       (category) => _CategoryFilterChip(
-                        selected:
-                            _selectedCategoryId == category.id,
+                        selected: _selectedCategoryId == category.id,
                         onSelected: () {
                           setState(() {
                             _selectedCategoryId = category.id;
@@ -333,19 +328,17 @@ final List<Category> categories =
               ),
             ),
 
-          // Loading state.
-          if (productsAsync.isLoading ||
-    (productsAsync.hasValue && productsAsync.requireValue.isLoading))
+          // Loading state. (productAsyncProvider is single-layer now:
+          // no inner AsyncValue to dig into.)
+          if (productsAsync.isLoading)
             const SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(
-                child: CircularProgressIndicator(),
-              ),
+              child: Center(child: CircularProgressIndicator()),
             )
-
-          // Error state.
-          else if (productsAsync.hasError ||
-    (productsAsync.hasValue && productsAsync.requireValue.hasError))
+          // Error state. The message is the mapped, user-safe copy
+          // (permission vs connection vs missing-index stay
+          // distinguishable in the debug log, never verbatim here).
+          else if (productsAsync.hasError)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
@@ -360,9 +353,13 @@ final List<Category> categories =
                         color: Colors.red,
                       ),
                       const SizedBox(height: 12),
-                      const Text(
-                        'Unable to load products.',
-                        style: TextStyle(fontSize: 16),
+                      Text(
+                        mapError(
+                          productsAsync.error!,
+                          fallbackMessage: 'Unable to load products.',
+                        ).userMessage,
+                        style: const TextStyle(fontSize: 16),
+                        textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 12),
                       ElevatedButton(
@@ -376,23 +373,18 @@ final List<Category> categories =
                 ),
               ),
             )
-
           // Empty state.
           else if (filteredProducts.isEmpty)
             const SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(
-                child: Text('No products found.'),
-              ),
+              child: Center(child: Text('No products found.')),
             )
-
           // Products grid.
           else
             SliverPadding(
               padding: const EdgeInsets.all(16),
               sliver: SliverGrid.builder(
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   crossAxisSpacing: 16,
                   mainAxisSpacing: 16,
@@ -454,27 +446,13 @@ class _CategoryFilterChip extends StatelessWidget {
       disabledColor: scheme.surface,
       checkmarkColor: scheme.onPrimaryContainer,
       materialTapTargetSize: MaterialTapTargetSize.padded,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 4,
-      ),
-      labelPadding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 2,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       backgroundColor: scheme.surface,
       side: selected
-          ? BorderSide(
-              color: scheme.primary,
-              width: 2,
-            )
-          : BorderSide(
-              color: scheme.outline,
-              width: 1,
-            ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-      ),
+          ? BorderSide(color: scheme.primary, width: 2)
+          : BorderSide(color: scheme.outline, width: 1),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     );
   }
 }
