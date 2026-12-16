@@ -136,6 +136,13 @@ service cloud.firestore {
       return hasRole(businessId, ['owner', 'admin', 'manager', 'cashier']);
     }
 
+    // Manual stock corrections: inventory staff may adjust counts and
+    // record movements, but cashiers may not (they only sell) and
+    // staff remain read-only. Mirrored by canAdjustStockProvider.
+    function canAdjustStock(businessId) {
+      return hasRole(businessId, ['owner', 'admin', 'manager', 'inventory_manager']);
+    }
+
     // -----------------------------------------------------------------
     // Reusable value validators
     // -----------------------------------------------------------------
@@ -374,7 +381,7 @@ service cloud.firestore {
 
       function isValidMemberDoc() {
         return request.resource.data.uid == memberId
-          && request.resource.data.role in ['owner', 'admin', 'manager', 'staff']
+          && request.resource.data.role in ['owner', 'admin', 'manager', 'cashier', 'inventory_manager', 'staff']
           && isBool(request.resource.data.isActive)
           && isTimestamp(request.resource.data.createdAt)
           && isTimestamp(request.resource.data.updatedAt)
@@ -411,14 +418,45 @@ service cloud.firestore {
       allow read: if isMember(businessId)
         || canReadOwnBootstrapMembership();
 
+      // The business owner's own membership anchors tenant recovery:
+      // it can never be demoted, deactivated or deleted while it is
+      // the bootstrapped owner (businesses/{id}.ownerId). Rules cannot
+      // count members, so the general multi-owner last-owner check is
+      // enforced by MemberRepository + the provisioning callable.
+      function isBusinessOwnerMembership() {
+        return businessExists(businessId)
+          && businessData(businessId).ownerId == memberId;
+      }
+
+      function keepsOwnerAccess(data) {
+        return data.role == 'owner' && data.isActive == true;
+      }
+
       allow create: if isValidMemberDoc()
-        && (canManageBusiness(businessId) || isOwnerBootstrap());
+        && (canManageBusiness(businessId) || isOwnerBootstrap())
+        // Anti-escalation: only the business owner (or an existing
+        // owner-role member) may create owner/admin memberships;
+        // the founding bootstrap is pinned to memberId == uid.
+        && (request.resource.data.role in ['manager', 'cashier', 'inventory_manager', 'staff']
+            || isOwnerBootstrap()
+            || (businessExists(businessId)
+                && businessData(businessId).ownerId == uid())
+            || roleFor(businessId) == 'owner');
 
       allow update: if canManageBusiness(businessId)
         && isValidMemberDoc()
-        && unchanged('createdAt');
+        && unchanged('createdAt')
+        // No self-escalation/self-deactivation: editing your OWN
+        // membership may not change your role or active flag.
+        && (uid() != memberId
+            || (request.resource.data.role == resource.data.role
+                && request.resource.data.isActive == resource.data.isActive))
+        // The bootstrapped owner's membership always keeps access.
+        && (!isBusinessOwnerMembership()
+            || keepsOwnerAccess(request.resource.data));
 
-      allow delete: if canManageBusiness(businessId);
+      allow delete: if canManageBusiness(businessId)
+        && !isBusinessOwnerMembership();
     }
 
     // -----------------------------------------------------------------
@@ -519,33 +557,69 @@ service cloud.firestore {
 
     match /businesses/{businessId}/inventory_movements/{movementId} {
 
+      // Sale movements (checkout) and manual adjustment movements
+      // share this collection with disjoint shapes. Sale: negative
+      // delta, saleId required, exactly the original 9 keys.
+      // Adjustment: delta sign matches the type, previousStock +
+      // resultingStock == previousStock + delta, saleId null, and the
+      // product's post-transaction stock must equal resultingStock
+      // (getAfter pins stock<->movement consistency; no cycles - the
+      // product rule only reads this movement's identity fields).
       function isValidMovement(data) {
         return data.id == movementId
           && data.businessId == businessId
           && isStr(data.productId) && data.productId.size() >= 1
           && data.productId.size() <= 128
-          && isStr(data.saleId) && data.saleId.size() >= 1
-          && data.saleId.size() <= 128
           && isInt(data.quantityDelta)
-          && data.quantityDelta < 0
           && data.quantityDelta >= -1000000000
           && data.quantityDelta <= 1000000000
           && isInt(data.resultingStock)
           && data.resultingStock >= 0
           && data.resultingStock <= 1000000000
-          && data.reason == 'sale'
           && data.createdBy == uid()
           && isTimestamp(data.createdAt)
-          && data.keys().hasOnly([
-            'id', 'businessId', 'productId', 'saleId', 'quantityDelta',
-            'resultingStock', 'reason', 'createdBy', 'createdAt',
-          ]);
+          && (
+            (data.reason == 'sale'
+              && isStr(data.saleId) && data.saleId.size() >= 1
+              && data.saleId.size() <= 128
+              && data.quantityDelta < 0
+              && data.keys().hasOnly([
+                'id', 'businessId', 'productId', 'saleId', 'quantityDelta',
+                'resultingStock', 'reason', 'createdBy', 'createdAt',
+              ]))
+            || (data.reason == 'adjustment'
+              && data.saleId == null
+              && data.adjustmentType in ['increase', 'decrease', 'correction']
+              && data.reasonCode in ['opening_stock', 'physical_count', 'damaged', 'lost', 'internal_use', 'replacement', 'other']
+              && isInt(data.previousStock) && data.previousStock >= 0
+              && data.resultingStock == data.previousStock + data.quantityDelta
+              && (data.adjustmentType == 'increase'
+                    ? data.quantityDelta > 0
+                    : data.adjustmentType == 'decrease'
+                      ? data.quantityDelta < 0
+                      : data.quantityDelta != 0)
+              && (data.notes == null
+                    || (isStr(data.notes) && data.notes.size() <= 500))
+              && (data.reference == null
+                    || (isStr(data.reference) && data.reference.size() <= 64))
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/products/$(data.productId)).data.stockQuantity == data.resultingStock
+              && data.keys().hasOnly([
+                'id', 'businessId', 'productId', 'saleId', 'quantityDelta',
+                'resultingStock', 'reason', 'createdBy', 'createdAt',
+                'previousStock', 'adjustmentType', 'reasonCode', 'notes',
+                'reference',
+              ]))
+          );
       }
 
       allow read: if isMember(businessId);
 
-      allow create: if canSell(businessId)
-        && isValidMovement(request.resource.data);
+      allow create: if (canSell(businessId)
+            && request.resource.data.reason == 'sale'
+            && isValidMovement(request.resource.data))
+          || (canAdjustStock(businessId)
+            && request.resource.data.reason == 'adjustment'
+            && isValidMovement(request.resource.data));
 
       // Movements are append-only audit records.
       allow update, delete: if false;
@@ -650,6 +724,8 @@ service cloud.firestore {
           && isMoney(request.resource.data.purchasePrice)
           && isMoney(request.resource.data.sellingPrice)
           && isQuantity(request.resource.data.stockQuantity)
+          && (request.resource.data.get('stockAdjustmentId', null) == null
+                || isStr(request.resource.data.stockAdjustmentId))
           && isQuantity(request.resource.data.lowStockThreshold)
           && isBool(request.resource.data.isActive)
           && isBool(request.resource.data.isPublic)
@@ -723,6 +799,51 @@ service cloud.firestore {
           && request.resource.data.stockQuantity < resource.data.stockQuantity;
       }
 
+      // Manual stock adjustment: an inventory adjuster may change ONLY
+      // stockQuantity (+ audit stamps) - in either direction - and only
+      // together with an adjustment movement in the same transaction
+      // (getAfter pins the pairing, so stock can never move on its own).
+      function isStockAdjustmentOnly() {
+        let movementPath = /databases/$(database)/documents/businesses/$(businessId)/inventory_movements/$(request.resource.data.stockAdjustmentId);
+        return canAdjustStock(businessId)
+          && isStr(request.resource.data.stockAdjustmentId)
+          && getAfter(movementPath).exists()
+          && getAfter(movementPath).data.businessId == businessId
+          && getAfter(movementPath).data.productId == productId
+          && getAfter(movementPath).data.reason == 'adjustment'
+          && getAfter(movementPath).data.createdBy == uid()
+          && unchanged('id')
+          && unchanged('name')
+          && unchanged('nameLower')
+          && unchanged('nameTokens')
+          && unchanged('sku')
+          && unchanged('skuLower')
+          && unchanged('barcode')
+          && unchanged('categoryId')
+          && unchanged('categoryName')
+          && unchanged('description')
+          && unchanged('unit')
+          && unchanged('purchasePrice')
+          && unchanged('sellingPrice')
+          && unchanged('lowStockThreshold')
+          && unchanged('imageUrl')
+          && unchanged('imagePublicId')
+          && unchanged('imageFormat')
+          && unchanged('imageWidth')
+          && unchanged('imageHeight')
+          && unchanged('imageResourceType')
+          && unchanged('isActive')
+          && unchanged('isPublic')
+          && unchanged('businessId')
+          && unchanged('ownerId')
+          && unchanged('createdAt')
+          && unchanged('createdBy')
+          && request.resource.data.updatedBy == uid()
+          && isInt(request.resource.data.stockQuantity)
+          && request.resource.data.stockQuantity >= 0
+          && request.resource.data.stockQuantity <= 1000000000;
+      }
+
       // Covers normal edits and activate/deactivate. Audit fields are
       // preserved and retagged with the current user.
       allow update: if (canManageProducts(businessId)
@@ -732,7 +853,8 @@ service cloud.firestore {
           && unchanged('businessId')
           && unchanged('ownerId')
           && request.resource.data.updatedBy == uid())
-        || isStockDecreaseOnly();
+        || isStockDecreaseOnly()
+        || isStockAdjustmentOnly();
 
       // Spec section 9: products are never hard-deleted by a client.
       allow delete: if false;

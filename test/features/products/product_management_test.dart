@@ -34,12 +34,73 @@ import 'package:mambopoint/models/user_role.dart';
 
 /// 1x1 transparent PNG.
 final Uint8List _pngBytes = Uint8List.fromList(<int>[
-  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0A,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0D,
+  0x0A,
+  0x2D,
+  0xB4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
 ]);
 
 const String _businessId = 'biz-owner-a';
@@ -164,7 +225,7 @@ class _FakeCategories implements CategoryRepository {
     bool includeInactive = false,
   }) async {
     lastBusinessId = businessId;
-    return const <Category>[
+    return <Category>[
       Category(id: 'cat-1', name: 'Groceries'),
       Category(id: 'cat-2', name: 'Beverages'),
     ];
@@ -182,13 +243,14 @@ class _EmptyReader implements ProductReader {
     required ProductFilter filter,
     Object? cursor,
     int limit = 50,
-  }) async =>
-      ProductQueryResult.empty;
+  }) async => ProductQueryResult.empty;
 
   @override
   @override
-  Future<List<Product>> fetchPublicProducts({String? categoryId, int limit = 50}) async =>
-      throw StateError('not used in this test');
+  Future<List<Product>> fetchPublicProducts({
+    String? categoryId,
+    int limit = 50,
+  }) async => throw StateError('not used in this test');
   Future<void> toggleProductActive({
     required String businessId,
     required String productId,
@@ -295,7 +357,6 @@ void main() {
     updatedBy: _uid,
   );
 
-
   Future<void> fillAddForm(WidgetTester tester) async {
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Product Name'),
@@ -313,7 +374,8 @@ void main() {
       find.widgetWithText(TextFormField, 'Selling Price'),
       '120',
     );
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
   }
 
   testWidgets('shows image select + validation hint on Add', (
@@ -333,7 +395,8 @@ void main() {
     await fillAddForm(tester);
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Product'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(uploads.calls, 0);
     expect(writer.createdBusinessId, _businessId);
@@ -352,7 +415,8 @@ void main() {
   ) async {
     pickerPlatform.galleryFile = XFile.fromData(
       _pngBytes,
-      name: 'tomatoes.png', path: '/tmp/tomatoes.png',
+      name: 'tomatoes.png',
+      path: '/tmp/tomatoes.png',
       mimeType: 'image/png',
     );
 
@@ -360,7 +424,8 @@ void main() {
     await fillAddForm(tester);
 
     await tapVisible(tester, find.text('Select image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     // Preview + file name shown, but nothing uploaded yet.
     expect(find.text('tomatoes.png'), findsOneWidget);
@@ -368,7 +433,8 @@ void main() {
     expect(uploads.calls, 0);
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Product'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(uploads.calls, 1);
     expect(uploads.lastFolder, 'mambopoint/products/biz-owner-a');
@@ -389,7 +455,8 @@ void main() {
   ) async {
     pickerPlatform.galleryFile = XFile.fromData(
       _pngBytes,
-      name: 'tomatoes.png', path: '/tmp/tomatoes.png',
+      name: 'tomatoes.png',
+      path: '/tmp/tomatoes.png',
       mimeType: 'image/png',
     );
     uploads.failNext = true;
@@ -398,10 +465,12 @@ void main() {
     await fillAddForm(tester);
 
     await tapVisible(tester, find.text('Select image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Product'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(uploads.calls, 1);
     expect(writer.createdProduct, isNull);
@@ -421,7 +490,8 @@ void main() {
     await pumpPage(tester, const AddProductPage());
 
     await tapVisible(tester, find.text('Select image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.textContaining('too large'), findsWidgets);
     expect(find.text('huge.jpg'), findsNothing);
@@ -438,7 +508,8 @@ void main() {
     await pumpPage(tester, const AddProductPage());
 
     await tapVisible(tester, find.text('Select image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.textContaining('Only JPG'), findsWidgets);
     expect(uploads.calls, 0);
@@ -449,7 +520,8 @@ void main() {
   ) async {
     pickerPlatform.galleryFile = XFile.fromData(
       _pngBytes,
-      name: 'tomatoes.png', path: '/tmp/tomatoes.png',
+      name: 'tomatoes.png',
+      path: '/tmp/tomatoes.png',
       mimeType: 'image/png',
     );
 
@@ -457,15 +529,18 @@ void main() {
     await fillAddForm(tester);
 
     await tapVisible(tester, find.text('Select image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('tomatoes.png'), findsOneWidget);
 
     await tapVisible(tester, find.text('Remove selected'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('tomatoes.png'), findsNothing);
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Product'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(uploads.calls, 0);
     expect(writer.createdProduct?.imageUrl, isNull);
@@ -483,10 +558,12 @@ void main() {
       find.widgetWithText(TextFormField, 'Selling Price'),
       '150',
     );
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Changes'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(uploads.calls, 0);
     expect(writer.updatedBusinessId, _businessId);
@@ -505,7 +582,8 @@ void main() {
   ) async {
     pickerPlatform.galleryFile = XFile.fromData(
       _pngBytes,
-      name: 'new-photo.png', path: '/tmp/new-photo.png',
+      name: 'new-photo.png',
+      path: '/tmp/new-photo.png',
       mimeType: 'image/png',
     );
 
@@ -517,12 +595,14 @@ void main() {
     expect(find.text('Replace image'), findsWidgets);
 
     await tapVisible(tester, find.text('Replace image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('new-photo.png'), findsOneWidget);
     expect(uploads.calls, 0);
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Changes'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(uploads.calls, 1);
     expect(uploads.lastFolder, 'mambopoint/products/biz-owner-a');
@@ -540,11 +620,13 @@ void main() {
     );
 
     await tapVisible(tester, find.text('Remove image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Restore image'), findsOneWidget);
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Changes'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(writer.updatedProduct, isNotNull);
     expect(writer.updatedProduct?.imageUrl, isNull);
@@ -559,7 +641,8 @@ void main() {
   ) async {
     pickerPlatform.galleryFile = XFile.fromData(
       _pngBytes,
-      name: 'new-photo.png', path: '/tmp/new-photo.png',
+      name: 'new-photo.png',
+      path: '/tmp/new-photo.png',
       mimeType: 'image/png',
     );
     uploads.failNext = true;
@@ -570,10 +653,12 @@ void main() {
     );
 
     await tapVisible(tester, find.text('Replace image'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Save Changes'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(writer.updatedProduct, isNull);
     expect(find.byType(EditProductPage), findsOneWidget);
@@ -602,7 +687,8 @@ void main() {
     );
 
     await tester.tap(find.byIcon(Icons.more_vert).first);
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Delete'), findsNothing);
     expect(find.text('Edit'), findsNothing);
@@ -632,12 +718,14 @@ void main() {
     );
 
     await tester.tap(find.byIcon(Icons.more_vert).first);
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Delete'), findsOneWidget);
 
     await tester.tap(find.text('Delete'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(deleted?.id, 'prd-1');
   });
 }

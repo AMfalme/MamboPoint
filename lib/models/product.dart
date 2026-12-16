@@ -297,6 +297,10 @@ class Product {
     'purchasePrice': purchasePrice,
     'sellingPrice': sellingPrice,
     'stockQuantity': stockQuantity,
+    // Transient adjustment link: only the stock-adjustment transaction
+    // sets this (paired movement required by rules); every normal
+    // full-document write emits null so it never lingers.
+    'stockAdjustmentId': null,
     'lowStockThreshold': lowStockThreshold,
     'imageUrl': imageUrl,
     'imagePublicId': imagePublicId,

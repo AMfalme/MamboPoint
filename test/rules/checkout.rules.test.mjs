@@ -20,7 +20,7 @@ import {
   assertFails,
 } from '@firebase/rules-unit-testing';
 import {
-  doc, setDoc, updateDoc, getDoc, runTransaction, Timestamp,
+  doc, setDoc, updateDoc, getDoc, deleteDoc, runTransaction, Timestamp,
 } from 'firebase/firestore';
 
 const BIZ = 'biz-a';
@@ -215,6 +215,104 @@ test('13: arbitrary movement creation denied', async () => {
   await assertFails(setDoc(
     doc(as(STAFF), `businesses/${BIZ}/inventory_movements/bad3`),
     movement({ id: 'bad3', createdBy: STAFF })));
+});
+
+function adjustmentMovement(overrides = {}) {
+  return {
+    id: 'adj-1', businessId: BIZ, productId: 'p1', saleId: null,
+    quantityDelta: 5, resultingStock: 50, previousStock: 45,
+    adjustmentType: 'increase', reasonCode: 'opening_stock',
+    notes: null, reference: null, reason: 'adjustment',
+    createdBy: OWNER, createdAt: now(),
+    ...overrides,
+  };
+}
+
+test('17: inventory manager adjusts stock + movement atomically', async () => {
+  const db = as(OWNER);
+  const productRef = doc(db, `businesses/${BIZ}/products/p1`);
+  const moveRef = doc(db, `businesses/${BIZ}/inventory_movements/adj-1`);
+  const current = (await getDoc(productRef)).data().stockQuantity;
+  await assertSucceeds(runTransaction(db, async (tx) => {
+    tx.update(productRef, {
+      stockQuantity: current + 5, updatedAt: now(), updatedBy: OWNER,
+      stockAdjustmentId: 'adj-1',
+    });
+    tx.set(moveRef, adjustmentMovement({
+      previousStock: current, resultingStock: current + 5,
+    }));
+  }));
+  assert.equal((await getDoc(productRef)).data().stockQuantity, current + 5);
+});
+
+test('18: cashier cannot adjust stock or forge adjustment movements', async () => {
+  const cashierDb = as(CASHIER);
+  await assertFails(setDoc(
+    doc(cashierDb, `businesses/${BIZ}/inventory_movements/adj-c1`),
+    adjustmentMovement({ id: 'adj-c1', createdBy: CASHIER },
+  )));
+  await assertFails(updateDoc(productRef(cashierDb), {
+    stockQuantity: 999, updatedAt: now(), updatedBy: CASHIER,
+    stockAdjustmentId: 'adj-c1',
+  }));
+});
+
+test('19: adjustment without paired movement (or mismatched) rejected', async () => {
+  const db = as(OWNER);
+  await assertFails(updateDoc(productRef(db), {
+    stockQuantity: 999, updatedAt: now(), updatedBy: OWNER,
+    stockAdjustmentId: 'missing-movement',
+  }));
+  // Movement whose product link disagrees with the stock write.
+  await assertFails(runTransaction(db, async (tx) => {
+    tx.update(productRef(db), {
+      stockQuantity: 12, updatedAt: now(), updatedBy: OWNER,
+      stockAdjustmentId: 'adj-x',
+    });
+    tx.set(doc(db, `businesses/${BIZ}/inventory_movements/adj-x`),
+      adjustmentMovement({ id: 'adj-x', resultingStock: 50 }));
+  }));
+});
+
+test('20: category CRUD permissions (manager ok, cashier/staff no)', async () => {
+  const cat = (id) => ({
+    id, name: 'Vegetables', nameLower: 'vegetables', description: null,
+    isActive: true, createdAt: now(), updatedAt: now(),
+    createdBy: OWNER, updatedBy: OWNER,
+  });
+  await assertSucceeds(setDoc(doc(as(OWNER), `businesses/${BIZ}/categories/c-ok`), cat('c-ok')));
+  await assertFails(setDoc(doc(as(CASHIER), `businesses/${BIZ}/categories/c-no`), cat('c-no')));
+  await assertFails(setDoc(doc(as(STAFF), `businesses/${BIZ}/categories/c-no2`), cat('c-no2')));
+  await assertFails(setDoc(doc(as(OUTSIDER), `businesses/${BIZ}/categories/c-no3`), cat('c-no3')));
+  // Hard delete denied for everyone (deactivation only).
+  await assertFails(deleteDoc(doc(as(OWNER), `businesses/${BIZ}/categories/c-ok`)));
+});
+
+test('21: member management - escalation + last-owner guards', async () => {
+  const member = (uid, role, over = {}) => ({
+    uid, role, isActive: true, createdAt: now(), updatedAt: now(), ...over,
+  });
+  // Admin-roled caller path uses OWNER here (seeded); a cashier member
+  // seeded separately would be denied canManageBusiness.
+  const ownerDb = as(OWNER);
+  // Owner creating a cashier member: allowed.
+  await assertSucceeds(setDoc(
+    doc(ownerDb, `businesses/${BIZ}/members/new-cashier`),
+    member('new-cashier', 'cashier')));
+  // Cashier (member) cannot manage members.
+  await assertFails(updateDoc(
+    doc(as(CASHIER), `businesses/${BIZ}/members/new-cashier`),
+    { role: 'admin', updatedAt: now() }));
+  // Bootstrapped owner membership cannot be demoted/deactivated/deleted.
+  const ownerMember = (await getDoc(doc(ownerDb, `businesses/${BIZ}/members/${OWNER}`))).data();
+  await assertFails(setDoc(
+    doc(ownerDb, `businesses/${BIZ}/members/${OWNER}`),
+    { ...ownerMember, role: 'manager', updatedAt: now() }));
+  await assertFails(deleteDoc(doc(ownerDb, `businesses/${BIZ}/members/${OWNER}`)));
+  // Cross-business member write denied.
+  await assertFails(setDoc(
+    doc(ownerDb, `businesses/${BIZ_B}/members/intruder`),
+    member('intruder', 'staff')));
 });
 
 test('14: invalid payment data rejected', async () => {

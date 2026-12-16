@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 /// The navigation destinations of MamboPoint POS.
@@ -13,54 +12,23 @@ import 'package:flutter/material.dart';
 /// Products and the other inventory pages remain independent destinations
 /// so AppShell can identify and highlight the currently active page.
 enum AppDestination {
-  dashboard(
-    label: 'Dashboard',
-    icon: Icons.dashboard_outlined,
-  ),
+  dashboard(label: 'Dashboard', icon: Icons.dashboard_outlined),
 
   // Inventory parent and its child destinations.
-  inventory(
-    label: 'Inventory',
-    icon: Icons.inventory_outlined,
-  ),
-  products(
-    label: 'Products',
-    icon: Icons.widgets_outlined,
-  ),
-  stockOverview(
-    label: 'Stock Overview',
-    icon: Icons.warehouse_outlined,
-  ),
-  stockMovements(
-    label: 'Stock Movements',
-    icon: Icons.swap_horiz_rounded,
-  ),
-  stockAdjustments(
-    label: 'Stock Adjustments',
-    icon: Icons.tune_rounded,
-  ),
-  lowStock(
-    label: 'Low Stock',
-    icon: Icons.warning_amber_outlined,
-  ),
+  inventory(label: 'Inventory', icon: Icons.inventory_outlined),
+  products(label: 'Products', icon: Icons.widgets_outlined),
+  stockOverview(label: 'Stock Overview', icon: Icons.warehouse_outlined),
+  categories(label: 'Categories', icon: Icons.category_outlined),
+  stockLevels(label: 'Stock Levels', icon: Icons.inventory_outlined),
+  stockMovements(label: 'Stock Movements', icon: Icons.swap_horiz_rounded),
+  stockAdjustments(label: 'Stock Adjustments', icon: Icons.tune_rounded),
+  lowStock(label: 'Low Stock', icon: Icons.warning_amber_outlined),
 
-  customers(
-    label: 'Customers',
-    icon: Icons.people_outline_rounded,
-  ),
-  shop(
-    label: 'Shop',
-    icon: Icons.shop_outlined,
-    requiresAuthentication: false,
-  ),
-  sales(
-    label: 'Sales',
-    icon: Icons.show_chart_rounded,
-  ),
-  settings(
-    label: 'Settings',
-    icon: Icons.settings_outlined,
-  );
+  customers(label: 'Customers', icon: Icons.people_outline_rounded),
+  shop(label: 'Shop', icon: Icons.shop_outlined, requiresAuthentication: false),
+  sales(label: 'Sales', icon: Icons.show_chart_rounded),
+  settings(label: 'Settings', icon: Icons.settings_outlined),
+  userManagement(label: 'User Management', icon: Icons.person_outline_rounded);
 
   const AppDestination({
     required this.label,
@@ -95,6 +63,8 @@ enum AppDestination {
     switch (this) {
       case products:
       case stockOverview:
+      case categories:
+      case stockLevels:
       case stockMovements:
       case stockAdjustments:
       case lowStock:
@@ -114,6 +84,8 @@ enum AppDestination {
         return const [
           AppDestination.products,
           AppDestination.stockOverview,
+          AppDestination.categories,
+          AppDestination.stockLevels,
           AppDestination.stockMovements,
           AppDestination.stockAdjustments,
           AppDestination.lowStock,
@@ -133,7 +105,6 @@ enum AppDestination {
   /// Determines whether this destination or one of its children
   /// should cause the parent navigation group to appear active.
   bool isActiveFor(AppDestination currentDestination) {
-    return this == currentDestination ||
-        children.contains(currentDestination);
+    return this == currentDestination || children.contains(currentDestination);
   }
 }

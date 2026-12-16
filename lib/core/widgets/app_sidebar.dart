@@ -1,8 +1,12 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/providers/auth_providers.dart';
+import '../../features/auth/providers/session_providers.dart';
+import '../../features/products/providers/product_list_provider.dart'
+    show canManageProductsProvider;
+import '../../features/sales/providers/sale_providers.dart';
+import '../../models/user_role.dart';
 import '../navigation/app_destination.dart';
 import '../theme/app_colors.dart';
 import 'mambo_logo.dart';
@@ -16,7 +20,6 @@ class AppSidebar extends ConsumerStatefulWidget {
     this.onSelect,
     this.onLogout,
   });
-
 
   final AppDestination current;
   final bool collapsed;
@@ -35,18 +38,71 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   late final Set<String> _expandedGroups = <String>{
     if (widget.current == AppDestination.products ||
         widget.current == AppDestination.inventory ||
-        widget.current == AppDestination.stockOverview)
+        widget.current == AppDestination.stockOverview ||
+        widget.current == AppDestination.categories ||
+        widget.current == AppDestination.stockLevels ||
+        widget.current == AppDestination.stockAdjustments)
       'Inventory',
     if (widget.current == AppDestination.sales ||
         widget.current == AppDestination.customers)
       'Sales',
   };
 
+  List<_SubmenuItem> _inventoryChildren() {
+    final List<_SubmenuItem> all = <_SubmenuItem>[
+      _SubmenuItem(
+        label: 'Products',
+        icon: Icons.widgets_outlined,
+        selected: widget.current == AppDestination.products,
+        onTap: () => _selectDestination(AppDestination.products),
+      ),
+      _SubmenuItem(
+        label: 'Stock Overview',
+        icon: Icons.stacked_bar_chart_outlined,
+        selected: widget.current == AppDestination.stockOverview,
+        onTap: () => _selectDestination(AppDestination.stockOverview),
+      ),
+      _SubmenuItem(
+        label: 'Categories',
+        icon: Icons.category_outlined,
+        selected: widget.current == AppDestination.categories,
+        onTap: () => _selectDestination(AppDestination.categories),
+      ),
+      _SubmenuItem(
+        label: 'Stock Levels',
+        icon: Icons.inventory_outlined,
+        selected: widget.current == AppDestination.stockLevels,
+        onTap: () => _selectDestination(AppDestination.stockLevels),
+      ),
+      _SubmenuItem(
+        label: 'Stock Adjustments',
+        icon: Icons.tune_outlined,
+        selected: widget.current == AppDestination.stockAdjustments,
+        onTap: () => _selectDestination(AppDestination.stockAdjustments),
+      ),
+    ];
+    const Map<String, AppDestination> byLabel = <String, AppDestination>{
+      'Categories': AppDestination.categories,
+      'Stock Levels': AppDestination.stockLevels,
+      'Stock Adjustments': AppDestination.stockAdjustments,
+    };
+    return all
+        .where(
+          (_SubmenuItem item) =>
+              byLabel[item.label] == null || _canSee(byLabel[item.label]!),
+        )
+        .toList(growable: false);
+  }
+
   Widget buildUserManagementItem() {
+    if (!_canSee(AppDestination.userManagement)) {
+      return const SizedBox.shrink();
+    }
     return _buildSingleItem(
       label: 'User Management',
       icon: Icons.person_outline_rounded,
-      onTap: () => _showPlaceholder('User Management'),
+      selected: widget.current == AppDestination.userManagement,
+      onTap: () => _selectDestination(AppDestination.userManagement),
     );
   }
 
@@ -62,6 +118,24 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
 
   void _selectDestination(AppDestination destination) {
     widget.onSelect?.call(destination);
+  }
+
+  /// Role-based visibility (UX only — providers, repositories and
+  /// Firestore rules enforce the same checks server-side):
+  /// categories need product managers; stock adjustments need stock
+  /// adjusters; user management needs owners/admins; stock levels are
+  /// readable by every business member.
+  bool _canSee(AppDestination destination) {
+    final UserRole? role = ref.read(currentUserRoleProvider);
+    return switch (destination) {
+      AppDestination.categories => ref.read(canManageProductsProvider),
+      AppDestination.stockAdjustments => isStockAdjusterRole(role),
+      AppDestination.userManagement =>
+        role == UserRole.owner ||
+            role == UserRole.admin ||
+            role == UserRole.super_admin,
+      _ => true,
+    };
   }
 
   /// Signs the current user out via the existing [AuthRepository].
@@ -127,8 +201,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                   label: 'Dashboard',
                   icon: Icons.dashboard_outlined,
                   selected: widget.current == AppDestination.dashboard,
-                  onTap: () =>
-                      _selectDestination(AppDestination.dashboard),
+                  onTap: () => _selectDestination(AppDestination.dashboard),
                 ),
 
                 const SizedBox(height: AppSpacing.xs),
@@ -136,41 +209,11 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 _buildGroup(
                   label: 'Inventory',
                   icon: Icons.inventory_2_outlined,
-                  selected: widget.current == AppDestination.inventory ||
+                  selected:
+                      widget.current == AppDestination.inventory ||
                       widget.current == AppDestination.products ||
                       widget.current == AppDestination.stockOverview,
-                  children: [
-                    _SubmenuItem(
-                      label: 'Products',
-                      icon: Icons.widgets_outlined,
-                      selected: widget.current == AppDestination.products,
-                      onTap: () =>
-                          _selectDestination(AppDestination.products),
-                    ),
-                    _SubmenuItem(
-                      label: 'Stock Overview',
-                      icon: Icons.stacked_bar_chart_outlined,
-                      selected:
-                          widget.current == AppDestination.stockOverview,
-                      onTap: () =>
-                          _selectDestination(AppDestination.stockOverview),
-                    ),
-                    _SubmenuItem(
-                      label: 'Categories',
-                      icon: Icons.category_outlined,
-                      onTap: () => _showPlaceholder('Categories'),
-                    ),
-                    _SubmenuItem(
-                      label: 'Stock Levels',
-                      icon: Icons.inventory_outlined,
-                      onTap: () => _showPlaceholder('Stock Levels'),
-                    ),
-                    _SubmenuItem(
-                      label: 'Stock Adjustments',
-                      icon: Icons.tune_outlined,
-                      onTap: () => _showPlaceholder('Stock Adjustments'),
-                    ),
-                  ],
+                  children: _inventoryChildren(),
                 ),
 
                 _buildGroup(
@@ -203,14 +246,14 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 _buildGroup(
                   label: 'Sales',
                   icon: Icons.trending_up_rounded,
-                  selected: widget.current == AppDestination.sales ||
+                  selected:
+                      widget.current == AppDestination.sales ||
                       widget.current == AppDestination.customers,
                   children: [
                     _SubmenuItem(
                       label: 'New Sale',
                       icon: Icons.point_of_sale_outlined,
-                      onTap: () =>
-                          _selectDestination(AppDestination.sales),
+                      onTap: () => _selectDestination(AppDestination.sales),
                     ),
                     _SubmenuItem(
                       label: 'Sales History',
@@ -220,10 +263,8 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     _SubmenuItem(
                       label: 'Customers',
                       icon: Icons.people_outline_rounded,
-                      selected:
-                          widget.current == AppDestination.customers,
-                      onTap: () =>
-                          _selectDestination(AppDestination.customers),
+                      selected: widget.current == AppDestination.customers,
+                      onTap: () => _selectDestination(AppDestination.customers),
                     ),
                     _SubmenuItem(
                       label: 'Sales Returns',
@@ -269,8 +310,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                   label: 'Settings',
                   icon: Icons.settings_outlined,
                   selected: widget.current == AppDestination.settings,
-                  onTap: () =>
-                      _selectDestination(AppDestination.settings),
+                  onTap: () => _selectDestination(AppDestination.settings),
                 ),
                 _buildSingleItem(
                   label: 'Logout',
@@ -282,8 +322,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
             ),
           ),
 
-          if (widget.onToggleCollapsed != null)
-            _buildCollapseControl(),
+          if (widget.onToggleCollapsed != null) _buildCollapseControl(),
         ],
       ),
     );
@@ -298,9 +337,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
         AppSpacing.xl,
       ),
       child: widget.collapsed
-          ? const Center(
-              child: MamboLogo(markSize: 36, showWordmark: false),
-            )
+          ? const Center(child: MamboLogo(markSize: 36, showWordmark: false))
           : const Align(
               alignment: Alignment.centerLeft,
               child: MamboLogo(markSize: 36),
@@ -315,17 +352,15 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     bool selected = false,
     Color? foreground,
   }) {
-    final Color color = foreground ??
-        (selected ? Colors.white : const Color(0xFF20202A));
+    final Color color =
+        foreground ?? (selected ? Colors.white : const Color(0xFF20202A));
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.xs),
       child: Tooltip(
         message: widget.collapsed ? label : '',
         child: Material(
-          color: selected
-              ? const Color(0xFF3735F5)
-              : Colors.transparent,
+          color: selected ? const Color(0xFF3735F5) : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
           child: InkWell(
             onTap: onTap,
@@ -385,8 +420,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
           selected: selected && !widget.collapsed,
           onTap: () => _toggleGroup(label),
         ),
-        if (expanded)
-          ...children.map(_buildSubmenuItem),
+        if (expanded) ...children.map(_buildSubmenuItem),
       ],
     );
   }
@@ -404,9 +438,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
       child: Tooltip(
         message: widget.collapsed ? item.label : '',
         child: Material(
-          color: item.selected
-              ? const Color(0xFFDEDEFF)
-              : Colors.transparent,
+          color: item.selected ? const Color(0xFFDEDEFF) : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
           child: InkWell(
             onTap: item.onTap,
@@ -468,8 +500,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     ? MainAxisAlignment.center
                     : MainAxisAlignment.start,
                 children: [
-                  if (!widget.collapsed)
-                    const SizedBox(width: AppSpacing.md),
+                  if (!widget.collapsed) const SizedBox(width: AppSpacing.md),
                   Icon(
                     widget.collapsed
                         ? Icons.chevron_right_rounded

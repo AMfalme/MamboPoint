@@ -22,7 +22,9 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mambopoint/features/sales/data/sale_models.dart';
+import 'package:mambopoint/models/category.dart';
 import 'package:mambopoint/models/product.dart';
+import 'package:mambopoint/models/user_role.dart';
 
 /// Extracts the string list inside `keys().hasOnly([ ... ])` following
 /// [anchor] in the rules text. Returns null when not found (test fails
@@ -205,6 +207,7 @@ void main() {
         'purchasePrice',
         'sellingPrice',
         'stockQuantity',
+        'stockAdjustmentId',
         'lowStockThreshold',
         'imageUrl',
         'imagePublicId',
@@ -222,6 +225,155 @@ void main() {
       expect(map.keys.toSet(), expected);
       expect(map['nameLower'], (map['name'] as String).toLowerCase());
       expect(map['skuLower'], (map['sku'] as String).toLowerCase());
+    });
+  });
+
+  group('category payload vs isValidCategory', () {
+    test('create/update maps carry exactly the validated fields', () {
+      final Category category = Category(
+        id: 'c1',
+        name: '  Vegetables ',
+        description: ' Fresh ',
+        createdAt: DateTime(2026, 1, 1),
+        createdBy: 'owner-1',
+      );
+      // Constructor canonicalization the rules require.
+      expect(category.name, 'Vegetables');
+      expect(category.description, 'Fresh');
+
+      final Map<String, dynamic> created = category.toCreateMap(
+        uid: 'owner-1',
+        documentId: 'c1',
+        serverTimestamp: FieldValue.serverTimestamp(),
+      );
+      expect(created.keys.toSet(), <String>{
+        'id',
+        'name',
+        'nameLower',
+        'description',
+        'isActive',
+        'createdAt',
+        'updatedAt',
+        'createdBy',
+        'updatedBy',
+      });
+      expect(created['nameLower'], 'vegetables');
+      expect(created['createdAt'], isA<FieldValue>());
+
+      final Map<String, dynamic> updated = category.toUpdateMap(
+        uid: 'manager-1',
+        serverTimestamp: FieldValue.serverTimestamp(),
+      );
+      expect(updated['createdBy'], 'owner-1'); // preserved, frozen
+      expect(updated['updatedBy'], 'manager-1');
+    });
+
+    test('rules: managers write, hard delete denied, name validated', () {
+      expect(rules, contains('function isValidCategory'));
+      expect(rules, contains('canManageCategories(businessId)'));
+      expect(
+        rules,
+        contains(
+          "request.resource.data.nameLower == request.resource.data.name.lower()",
+        ),
+      );
+      // Category delete must stay denied (deactivation only).
+      final int catAt = rules.indexOf(
+        'match /businesses/{businessId}/categories/',
+      );
+      final int nextMatch = rules.indexOf('\n    match /', catAt + 1);
+      final String block = rules.substring(
+        catAt,
+        nextMatch < 0 ? rules.length : nextMatch,
+      );
+      expect(block, contains('allow delete: if false'));
+    });
+  });
+
+  group('adjustment movement vs isValidMovement branches', () {
+    test('adjustment shape carries the 14-key set and invariants', () {
+      final InventoryMovement movement = InventoryMovement(
+        id: 'adj-1',
+        businessId: 'biz-1',
+        productId: 'p1',
+        saleId: '',
+        quantityDelta: -3,
+        resultingStock: 17,
+        reason: InventoryMovement.reasonAdjustment,
+        createdBy: 'owner-1',
+        previousStock: 20,
+        adjustmentType: AdjustmentType.correction,
+        reasonCode: AdjustmentReason.physicalCount,
+        notes: 'Counted',
+        reference: 'sheet-1',
+      );
+      final Map<String, dynamic> map = movement.toMap()
+        ..['createdAt'] = FieldValue.serverTimestamp();
+      expect(map.keys.toSet(), <String>{
+        'id',
+        'businessId',
+        'productId',
+        'saleId',
+        'quantityDelta',
+        'resultingStock',
+        'reason',
+        'createdBy',
+        'createdAt',
+        'previousStock',
+        'adjustmentType',
+        'reasonCode',
+        'notes',
+        'reference',
+      });
+      expect(map['saleId'], isNull);
+      expect(
+        map['resultingStock'],
+        (map['previousStock'] as int) + (map['quantityDelta'] as int),
+      );
+    });
+
+    test('rules split sale vs adjustment creation by role + reason', () {
+      expect(rules, contains('function canAdjustStock'));
+      expect(rules, contains("'inventory_manager'"));
+      expect(rules, contains("request.resource.data.reason == 'adjustment'"));
+      expect(rules, contains("request.resource.data.reason == 'sale'"));
+      // Cashiers must not adjust: canAdjustStock excludes cashier.
+      final int adjustAt = rules.indexOf('function canAdjustStock');
+      final String body = rules.substring(adjustAt, adjustAt + 320);
+      expect(body, isNot(contains("'cashier'")));
+      // getAfter pairing pins stock<->movement in both directions.
+      expect(rules, contains('getAfter('));
+      expect(rules, contains('stockAdjustmentId'));
+    });
+
+    test('member rules pin owner anchor + anti-escalation', () {
+      expect(rules, contains('isBusinessOwnerMembership'));
+      expect(rules, contains('keepsOwnerAccess'));
+      expect(rules, contains('businessData(businessId).ownerId == uid()'));
+    });
+  });
+
+  group('membership roles vs isValidMemberDoc', () {
+    test('every assignable UserRole is accepted by the member rule', () {
+      final int memberAt = rules.indexOf('function isValidMemberDoc');
+      expect(memberAt, isNot(-1));
+      final String body = rules.substring(memberAt, memberAt + 500);
+      for (final UserRole role in <UserRole>[
+        UserRole.owner,
+        UserRole.admin,
+        UserRole.manager,
+        UserRole.cashier,
+        UserRole.inventory_manager,
+        UserRole.staff,
+      ]) {
+        expect(
+          body,
+          contains("'${role.value}'"),
+          reason: 'member rule must accept ${role.value}',
+        );
+      }
+      expect(body, isNot(contains("'customer'")));
+      expect(body, isNot(contains("'super_admin'")));
     });
   });
 }

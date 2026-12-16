@@ -21,3 +21,14 @@ final StreamProvider<List<Category>> categoriesProvider =
           .watch(categoryRepositoryProvider)
           .watchCategories(businessId: businessId);
     });
+
+/// All categories (active + inactive) for the Categories management
+/// page, so deactivated categories stay visible and reactivatable.
+/// Scoped to the active business: switching tenants re-subscribes.
+final StreamProvider<List<Category>> businessCategoriesProvider =
+    StreamProvider<List<Category>>((ref) {
+      final String businessId = ref.watch(requireBusinessIdProvider);
+      return ref
+          .watch(categoryRepositoryProvider)
+          .watchCategories(businessId: businessId, includeInactive: true);
+    });

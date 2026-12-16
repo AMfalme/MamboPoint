@@ -386,12 +386,108 @@ class SaleItem {
       'SaleItem($productId x$quantity @ $unitPrice = $lineTotal)';
 }
 
-/// One stock change caused by a sale.
+/// Kind of manual stock adjustment (see [InventoryMovement]).
+enum AdjustmentType {
+  increase('increase'),
+  decrease('decrease'),
+  correction('correction');
+
+  const AdjustmentType(this.value);
+
+  final String value;
+
+  static AdjustmentType? tryParse(String? raw) {
+    if (raw == null) return null;
+    final String needle = raw.trim().toLowerCase();
+    for (final AdjustmentType type in AdjustmentType.values) {
+      if (type.value == needle) return type;
+    }
+    return null;
+  }
+}
+
+/// Why stock was adjusted manually. Persisted on adjustment movements.
+enum AdjustmentReason {
+  openingStock('opening_stock', 'Opening stock'),
+  physicalCount('physical_count', 'Physical count correction'),
+  damaged('damaged', 'Damaged goods'),
+  lost('lost', 'Lost or missing stock'),
+  internalUse('internal_use', 'Internal consumption'),
+  replacement('replacement', 'Damaged inventory replacement'),
+  other('other', 'Other');
+
+  const AdjustmentReason(this.value, this.label);
+
+  final String value;
+  final String label;
+
+  static AdjustmentReason? tryParse(String? raw) {
+    if (raw == null) return null;
+    final String needle = raw.trim().toLowerCase();
+    for (final AdjustmentReason reason in AdjustmentReason.values) {
+      if (reason.value == needle) return reason;
+    }
+    return null;
+  }
+
+  /// Reasons offered for a given [type] in the adjustment form.
+  static List<AdjustmentReason> forType(AdjustmentType type) => switch (type) {
+    AdjustmentType.increase => <AdjustmentReason>[
+      AdjustmentReason.openingStock,
+      AdjustmentReason.physicalCount,
+      AdjustmentReason.replacement,
+      AdjustmentReason.other,
+    ],
+    AdjustmentType.decrease => <AdjustmentReason>[
+      AdjustmentReason.damaged,
+      AdjustmentReason.lost,
+      AdjustmentReason.physicalCount,
+      AdjustmentReason.internalUse,
+      AdjustmentReason.other,
+    ],
+    AdjustmentType.correction => <AdjustmentReason>[
+      AdjustmentReason.physicalCount,
+      AdjustmentReason.other,
+    ],
+  };
+}
+
+/// Pure adjustment math shared by the form preview and the repository:
+/// increase/decrease take a delta quantity; correction takes the
+/// counted on-hand quantity. Returns (delta, resulting) or null when
+/// the input is invalid (non-positive delta, negative count, or a
+/// decrease/correction that would drive stock below zero).
+({int delta, int resulting})? computeAdjustment({
+  required int previousStock,
+  required AdjustmentType type,
+  required int entered,
+}) {
+  if (previousStock < 0) return null;
+  switch (type) {
+    case AdjustmentType.increase:
+      if (entered < 1) return null;
+      return (delta: entered, resulting: previousStock + entered);
+    case AdjustmentType.decrease:
+      if (entered < 1 || entered > previousStock) return null;
+      return (delta: -entered, resulting: previousStock - entered);
+    case AdjustmentType.correction:
+      if (entered < 0) return null;
+      final int delta = entered - previousStock;
+      if (delta == 0) return null;
+      return (delta: delta, resulting: entered);
+  }
+}
+
+/// One stock change caused by a sale — or a manual adjustment.
 ///
 /// Document: `businesses/{businessId}/inventory_movements/{movementId}`
 ///
 /// Movements are append-only audit records written in the same
-/// transaction as the sale and the stock decrement.
+/// transaction as the sale (reason `sale`) or the stock adjustment
+/// (reason `adjustment`, with [adjustmentType]/[reasonCode]/
+/// [previousStock]/[notes]/[reference] populated and [saleId] null).
+/// Sale movements keep their original 9-key shape: adjustment-only
+/// keys are omitted entirely when null.
 class InventoryMovement {
   const InventoryMovement({
     required this.id,
@@ -403,10 +499,18 @@ class InventoryMovement {
     required this.reason,
     required this.createdBy,
     this.createdAt,
+    this.previousStock,
+    this.adjustmentType,
+    this.reasonCode,
+    this.notes,
+    this.reference,
   });
 
   /// Reason recorded for sale-driven movements.
   static const String reasonSale = 'sale';
+
+  /// Reason recorded for manual stock adjustments.
+  static const String reasonAdjustment = 'adjustment';
 
   final String id;
   final String businessId;
@@ -423,6 +527,34 @@ class InventoryMovement {
   final String createdBy;
   final DateTime? createdAt;
 
+  /// Stock before this movement (adjustments only; null for sales).
+  final int? previousStock;
+
+  /// Manual adjustment kind (adjustments only; null for sales).
+  final AdjustmentType? adjustmentType;
+
+  /// Why the adjustment happened (adjustments only; null for sales).
+  final AdjustmentReason? reasonCode;
+
+  /// Free-text note (adjustments only, optional).
+  final String? notes;
+
+  /// External reference, e.g. count sheet number (adjustments, optional).
+  final String? reference;
+
+  /// Whether this movement was recorded by a manual adjustment.
+  bool get isAdjustment => reason == reasonAdjustment;
+
+  /// Whether this movement was caused by a sale.
+  bool get isSale => reason == reasonSale;
+
+  factory InventoryMovement.fromDocument(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) => InventoryMovement.fromMap(
+    doc.id,
+    doc.data() ?? const <String, dynamic>{},
+  );
+
   factory InventoryMovement.fromMap(String id, Map<String, dynamic> map) =>
       InventoryMovement(
         id: id,
@@ -434,19 +566,38 @@ class InventoryMovement {
         reason: stringOrEmpty(map['reason']),
         createdBy: stringOrEmpty(map['createdBy']),
         createdAt: dateTimeFromFirestore(map['createdAt']),
+        previousStock: map['previousStock'] is int
+            ? map['previousStock'] as int
+            : null,
+        adjustmentType: AdjustmentType.tryParse(
+          map['adjustmentType'] as String?,
+        ),
+        reasonCode: AdjustmentReason.tryParse(map['reasonCode'] as String?),
+        notes: trimmedOrNull(map['notes']),
+        reference: trimmedOrNull(map['reference']),
       );
 
-  Map<String, dynamic> toMap() => <String, dynamic>{
-    'id': id,
-    'businessId': businessId,
-    'productId': productId,
-    'saleId': saleId,
-    'quantityDelta': quantityDelta,
-    'resultingStock': resultingStock,
-    'reason': reason,
-    'createdBy': createdBy,
-    'createdAt': timestampFromFirestore(createdAt),
-  };
+  Map<String, dynamic> toMap() {
+    final Map<String, dynamic> map = <String, dynamic>{
+      'id': id,
+      'businessId': businessId,
+      'productId': productId,
+      'saleId': isAdjustment ? null : saleId,
+      'quantityDelta': quantityDelta,
+      'resultingStock': resultingStock,
+      'reason': reason,
+      'createdBy': createdBy,
+      'createdAt': timestampFromFirestore(createdAt),
+    };
+    if (isAdjustment) {
+      map['previousStock'] = previousStock;
+      map['adjustmentType'] = adjustmentType?.value;
+      map['reasonCode'] = reasonCode?.value;
+      map['notes'] = notes;
+      map['reference'] = reference;
+    }
+    return map;
+  }
 
   @override
   String toString() =>

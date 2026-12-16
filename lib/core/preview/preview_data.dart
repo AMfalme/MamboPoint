@@ -62,18 +62,17 @@ class PreviewProductReader implements ProductReader {
     int limit = 200,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 150));
-    final List<Product> visible = _products
-        .where((Product p) => p.isPubliclyVisible)
-        .where(
-          (Product p) =>
-              categoryId == null ||
-              categoryId.isEmpty ||
-              p.categoryId == categoryId,
-        )
-        .toList(growable: false)
-      ..sort(
-        (Product a, Product b) => a.nameLower.compareTo(b.nameLower),
-      );
+    final List<Product> visible =
+        _products
+            .where((Product p) => p.isPubliclyVisible)
+            .where(
+              (Product p) =>
+                  categoryId == null ||
+                  categoryId.isEmpty ||
+                  p.categoryId == categoryId,
+            )
+            .toList(growable: false)
+          ..sort((Product a, Product b) => a.nameLower.compareTo(b.nameLower));
     return List<Product>.unmodifiable(visible.take(limit));
   }
 
@@ -84,8 +83,9 @@ class PreviewProductReader implements ProductReader {
     required String updatedBy,
   }) async {
     // In-memory toggle for preview - just flip the isActive state
-    final productIndex =
-        _products.indexWhere((product) => product.id == productId);
+    final productIndex = _products.indexWhere(
+      (product) => product.id == productId,
+    );
     if (productIndex != -1) {
       _products[productIndex] = _products[productIndex].copyWith(
         isActive: !_products[productIndex].isActive,
@@ -138,7 +138,7 @@ class PreviewCatalog {
 
   static const String businessId = 'preview-business';
 
-  static List<Category> get categories => const <Category>[
+  static List<Category> get categories => <Category>[
     Category(id: 'cat-vegetables', name: 'Vegetables'),
     Category(id: 'cat-fruits', name: 'Fruits'),
     Category(id: 'cat-groceries', name: 'Groceries'),

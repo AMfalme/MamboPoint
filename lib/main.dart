@@ -1,4 +1,3 @@
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -13,8 +12,12 @@ import 'features/auth/presentation/auth_gate.dart';
 import 'features/auth/presentation/login_page.dart';
 import 'features/auth/providers/session_providers.dart';
 import 'features/dashboard/presentation/dashboard_page.dart';
+import 'features/products/presentation/categories_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
 import 'features/products/presentation/products_page.dart';
+import 'features/products/presentation/stock_levels_page.dart';
+import 'features/business/presentation/user_management_page.dart';
+import 'features/sales/presentation/stock_adjustments_page.dart';
 import 'features/shop/presentation/shop_page.dart';
 import 'firebase_options.dart';
 
@@ -23,9 +26,7 @@ Future<void> main() async {
 
   await initializeDateFormatting('en', null);
 
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   // Production wiring: the default providers already read real Firestore
   // data for the signed-in user's active business (membership-derived
@@ -63,8 +64,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   /// destination — for signed-out visitors and signed-in users alike.
   AppDestination _currentDestination = AppDestination.shop;
 
-  final GlobalKey<NavigatorState> _navigatorKey =
-      GlobalKey<NavigatorState>();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
   ProviderSubscription<AsyncValue<User?>>? _authSubscription;
 
@@ -97,8 +97,7 @@ class _MyAppState extends ConsumerState<MyApp> {
     switch (_currentDestination) {
       case AppDestination.shop:
         return ShopPage(
-          onOpenDashboard: () =>
-              _selectDestination(AppDestination.dashboard),
+          onOpenDashboard: () => _selectDestination(AppDestination.dashboard),
         );
 
       case AppDestination.dashboard:
@@ -109,6 +108,18 @@ class _MyAppState extends ConsumerState<MyApp> {
 
       case AppDestination.stockOverview:
         return const InventoryDashboardPage();
+
+      case AppDestination.categories:
+        return const CategoriesPage();
+
+      case AppDestination.stockLevels:
+        return StockLevelsPage(onSelectDestination: _selectDestination);
+
+      case AppDestination.stockAdjustments:
+        return const StockAdjustmentsPage();
+
+      case AppDestination.userManagement:
+        return const UserManagementPage();
 
       default:
         return Center(
@@ -147,7 +158,9 @@ class _MyAppState extends ConsumerState<MyApp> {
   void _resetToShop() {
     // Clear any pushed routes (e.g. a LoginPage pushed over the Shop) so
     // the user lands back on the public storefront.
-    _navigatorKey.currentState?.popUntil((Route<dynamic> route) => route.isFirst);
+    _navigatorKey.currentState?.popUntil(
+      (Route<dynamic> route) => route.isFirst,
+    );
 
     if (!mounted) return;
     setState(() {

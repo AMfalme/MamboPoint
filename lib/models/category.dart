@@ -10,16 +10,20 @@ import '../core/utils/search_tokens.dart';
 /// Categories are never hard-deleted; they are deactivated so historical
 /// products keep a valid reference (spec section 9).
 class Category {
-  const Category({
+  /// Canonicalizing constructor: trims [name] (rules require
+  /// `name == name.trim()` and `nameLower == name.toLowerCase()`
+  /// exactly) and trims-or-nulls [description]. Non-const now.
+  Category({
     required this.id,
-    required this.name,
-    this.description,
+    required String name,
+    String? description,
     this.isActive = true,
     this.createdAt,
     this.updatedAt,
     this.createdBy,
     this.updatedBy,
-  });
+  }) : name = name.trim(),
+       description = trimmedOrNull(description);
 
   final String id;
   final String name;
@@ -58,6 +62,34 @@ class Category {
     'updatedAt': timestampFromFirestore(updatedAt),
     'createdBy': createdBy ?? '',
     'updatedBy': updatedBy ?? '',
+  };
+
+  /// Payload for `set()` on a new document: server timestamps and the
+  /// acting uid stamped from the authorized write context (rules
+  /// require `createdBy == updatedBy == request.auth.uid`).
+  Map<String, dynamic> toCreateMap({
+    required String uid,
+    required String documentId,
+    required FieldValue serverTimestamp,
+  }) => <String, dynamic>{
+    ...toMap(),
+    'id': documentId,
+    'createdAt': serverTimestamp,
+    'updatedAt': serverTimestamp,
+    'createdBy': uid,
+    'updatedBy': uid,
+  };
+
+  /// Payload for `update()`/`set()` on an existing document.
+  /// `createdAt`/`createdBy` are preserved from the stored document
+  /// (rules freeze them); `updatedAt`/`updatedBy` are re-stamped.
+  Map<String, dynamic> toUpdateMap({
+    required String uid,
+    required FieldValue serverTimestamp,
+  }) => <String, dynamic>{
+    ...toMap(),
+    'updatedAt': serverTimestamp,
+    'updatedBy': uid,
   };
 
   Category copyWith({
