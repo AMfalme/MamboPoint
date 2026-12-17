@@ -3,27 +3,30 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/providers/firebase_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/error_mapper.dart';
 import '../../../core/widgets/app_snack.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/error_state.dart';
 import '../../../core/widgets/skeletons.dart';
+import '../../../models/business_invitation.dart';
 import '../../../models/business_membership.dart';
 import '../../../models/user_role.dart';
 import '../../auth/data/user_repository.dart';
 import '../../auth/providers/session_providers.dart';
+import '../data/invitation_repository.dart';
 import '../data/member_repository.dart';
 import '../providers/business_providers.dart';
 
 /// Employee management for the active business.
 ///
-/// Lists memberships live; add-employee goes through the trusted
-/// provisioning callable (never client-side account creation);
-/// role/status edits and removal are membership writes enforced by
-/// rules, with last-owner protection in both layers. Global profiles
-/// are read for display names/emails only and never overwritten here
-/// (the callable manages profile creation for new accounts).
+/// Memberships are listed live; adding an employee creates a pending
+/// Firestore invitation (Spark-safe — no Cloud Functions). The invitee
+/// signs in with that email and accepts, which atomically creates
+/// their membership. Role/status edits and removal are membership
+/// writes enforced by rules, with last-owner protection in both
+/// layers. Global profiles are read for display only, never written.
 class UserManagementPage extends ConsumerStatefulWidget {
   const UserManagementPage({super.key});
 
@@ -108,6 +111,12 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
     return haystack.contains(_query);
   }
 
+  /// Roles offered for NEW invitations. Invitations can never grant
+  /// owner/admin (rules enforce the same set); privileged roles are
+  /// assigned later by editing an existing membership.
+  List<UserRole> get _invitableRoles => InvitationRepository.invitableRoles;
+
+  /// Roles offered when EDITING an existing membership.
   List<UserRole> get _assignableRoles => _isOwnerRole
       ? const <UserRole>[
           UserRole.owner,
@@ -136,7 +145,7 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
       builder: (BuildContext dialogContext) {
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setDialogState) {
-            final List<UserRole> assignable = _assignableRoles;
+            final List<UserRole> assignable = _invitableRoles;
             if (!assignable.contains(role)) role = assignable.first;
             return AlertDialog(
               title: const Text('Add employee'),
@@ -164,7 +173,7 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
                           keyboardType: TextInputType.emailAddress,
                           decoration: const InputDecoration(
                             labelText: 'Email address',
-                            helperText: 'New employees receive a password-reset email to set their own password.',
+                            helperText: 'The employee signs in with this email and accepts the invitation.',
                             border: OutlineInputBorder(),
                           ),
                           validator: (String? v) {
@@ -220,21 +229,32 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
     );
 
     if (confirmed != true || !mounted) return;
+    final String? uid = ref.read(currentUserIdProvider);
+    if (uid == null || uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
+      return;
+    }
     try {
-      final ProvisionedEmployee result = await ref
-          .read(memberRepositoryProvider)
-          .provisionEmployee(
+      // Spark-safe: invitations are Firestore documents (no Cloud
+      // Functions / no email sending). The invitee registers or signs
+      // in with this email, then accepts from "Invitations for me".
+      // Email delivery is temporarily unavailable on the Spark plan —
+      // tell the invitee to sign in and accept manually.
+      await ref
+          .read(invitationRepositoryProvider)
+          .createInvitation(
             businessId: businessId,
             email: emailController.text,
             displayName: nameController.text,
             role: role,
+            invitedByUid: uid,
           );
       if (!mounted) return;
       AppSnack.success(
         context,
-        result.isNewUser
-            ? 'Employee added — a password-reset email was sent.'
-            : 'Employee added to this business.',
+        'Invitation created. Ask the employee to sign in with '
+        '${emailController.text.trim()} and accept it under '
+        '"Invitations for me".',
       );
     } on AppException catch (e) {
       if (!mounted) return;
@@ -409,9 +429,14 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
   @override
   Widget build(BuildContext context) {
     final bool canManage = _canManage;
-    final AsyncValue<List<BusinessMembership>> members = ref.watch(
-      businessMembersProvider,
-    );
+    // Invitee landing: no active business yet (members list would
+    // throw via requireBusinessIdProvider) — render acceptance only.
+    final String? businessId = ref.watch(currentBusinessIdProvider);
+    final AsyncValue<List<BusinessMembership>> members = businessId == null
+        ? const AsyncValue<List<BusinessMembership>>.data(
+            <BusinessMembership>[],
+          )
+        : ref.watch(businessMembersProvider);
 
     return RefreshIndicator(
       onRefresh: () async => ref.invalidate(businessMembersProvider),
@@ -464,6 +489,10 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
           const SizedBox(height: AppSpacing.sm),
           _buildFilters(),
           const SizedBox(height: AppSpacing.md),
+          _buildInvitationsForMe(),
+          const SizedBox(height: AppSpacing.md),
+          if (canManage) _buildPendingInvitations(),
+          if (canManage) const SizedBox(height: AppSpacing.md),
           _buildList(members, canManage),
         ],
       ),
@@ -562,6 +591,164 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
         );
       },
     );
+  }
+
+  /// Pending invitations for this business (managers): revoke action.
+  Widget _buildPendingInvitations() {
+    final String? businessId = ref.watch(currentBusinessIdProvider);
+    if (businessId == null) return const SizedBox.shrink();
+    final AsyncValue<List<BusinessInvitation>> invites = ref.watch(
+      businessInvitationsProvider,
+    );
+    return invites.when(
+      loading: () => const SizedBox.shrink(),
+      error: (Object _, StackTrace _) => const SizedBox.shrink(),
+      data: (List<BusinessInvitation> all) {
+        final List<BusinessInvitation> pending = all
+            .where((BusinessInvitation i) => i.isPending)
+            .toList(growable: false);
+        if (pending.isEmpty) return const SizedBox.shrink();
+        return Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  'Pending invitations',
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              for (int i = 0; i < pending.length; i++) ...<Widget>[
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.mail_outline_rounded),
+                  title: Text(
+                    pending[i].displayName ?? pending[i].inviteeEmail,
+                  ),
+                  subtitle: Text(
+                    '${pending[i].inviteeEmail} · ${pending[i].role.label} · '
+                    'expires ${_formatDate(pending[i].expiresAt)}',
+                  ),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      try {
+                        await ref
+                            .read(invitationRepositoryProvider)
+                            .revokeInvitation(
+                              businessId: businessId,
+                              invitationId: pending[i].id,
+                            );
+                        if (!mounted) return;
+                        AppSnack.success(context, 'Invitation revoked');
+                      } on AppException catch (e) {
+                        if (!mounted) return;
+                        AppSnack.error(context, e.userMessage);
+                      }
+                    },
+                    child: const Text('Revoke'),
+                  ),
+                ),
+                if (i != pending.length - 1) const Divider(height: 1),
+              ],
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Invitations addressed to the signed-in user (acceptance UI).
+  Widget _buildInvitationsForMe() {
+    final String? uid = ref.watch(currentUserIdProvider);
+    final String? email = ref.watch(authStateChangesProvider).value?.email;
+    if (uid == null || email == null) return const SizedBox.shrink();
+
+    return FutureBuilder<List<BusinessInvitation>>(
+      future: _fetchMyInvitations(email),
+      builder:
+          (BuildContext context, AsyncSnapshot<List<BusinessInvitation>> snap) {
+            final List<BusinessInvitation> pending =
+                (snap.data ?? const <BusinessInvitation>[])
+                    .where((BusinessInvitation i) => i.isPending)
+                    .toList(growable: false);
+            if (pending.isEmpty) return const SizedBox.shrink();
+            return Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      'Invitations for me',
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  for (int i = 0; i < pending.length; i++) ...<Widget>[
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.mark_email_read_outlined),
+                      title: Text('Join as ${pending[i].role.label}'),
+                      subtitle: Text(
+                        'Invitation expires ${_formatDate(pending[i].expiresAt)}',
+                      ),
+                      trailing: FilledButton(
+                        onPressed: () =>
+                            _acceptInvitation(pending[i], uid, email),
+                        child: const Text('Accept'),
+                      ),
+                    ),
+                    if (i != pending.length - 1) const Divider(height: 1),
+                  ],
+                  const SizedBox(height: 8),
+                ],
+              ),
+            );
+          },
+    );
+  }
+
+  Future<List<BusinessInvitation>> _fetchMyInvitations(String email) {
+    // Cross-business lookup by verified email: an invitee with no
+    // active business yet must still discover their invitations.
+    return ref.read(invitationRepositoryProvider).fetchPendingForMyEmail(email);
+  }
+
+  Future<void> _acceptInvitation(
+    BusinessInvitation invitation,
+    String uid,
+    String email,
+  ) async {
+    try {
+      await ref
+          .read(invitationRepositoryProvider)
+          .acceptInvitation(
+            invitation: invitation,
+            inviteeUid: uid,
+            inviteeEmail: email,
+          );
+      ref.invalidate(businessMembersProvider);
+      if (!mounted) return;
+      AppSnack.success(context, 'Welcome aboard — invitation accepted.');
+    } on AppException catch (e) {
+      if (!mounted) return;
+      AppSnack.error(context, e.userMessage);
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'UserManagement.acceptInvitation');
+      if (!mounted) return;
+      AppSnack.error(
+        context,
+        mapError(
+          error,
+          fallbackMessage: 'We could not accept this invitation.',
+        ).userMessage,
+      );
+    }
   }
 }
 

@@ -22,6 +22,8 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mambopoint/features/sales/data/sale_models.dart';
+import 'package:mambopoint/models/business_invitation.dart';
+import 'package:mambopoint/models/business_membership.dart';
 import 'package:mambopoint/models/category.dart';
 import 'package:mambopoint/models/product.dart';
 import 'package:mambopoint/models/user_role.dart';
@@ -350,6 +352,71 @@ void main() {
       expect(rules, contains('isBusinessOwnerMembership'));
       expect(rules, contains('keepsOwnerAccess'));
       expect(rules, contains('businessData(businessId).ownerId == uid()'));
+    });
+
+    test('invitation rules: lifecycle + existsAfter warning gone', () {
+      expect(rules, contains('match /businesses/{businessId}/invitations/'));
+      expect(rules, contains('function isValidInviteBase'));
+      expect(rules, contains('function isInvitationAcceptance'));
+      expect(rules, contains('existsAfter(movementPath)'));
+      expect(rules, isNot(contains('getAfter(movementPath).exists()')));
+      // Invitations can never be privileged.
+      final int invAt = rules.indexOf('function isValidInviteBase');
+      final String body = rules.substring(invAt, invAt + 900);
+      expect(body, isNot(contains("'owner'")));
+      expect(body, isNot(contains("'admin'")));
+    });
+
+    test('invitation + membership payloads match rules key sets', () {
+      final DateTime now = DateTime(2026, 12, 15);
+      final BusinessInvitation invite = BusinessInvitation(
+        id: 'inv-1',
+        businessId: 'biz-1',
+        inviteeEmail: 'jane@example.com',
+        role: UserRole.cashier,
+        invitedBy: 'owner-1',
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: now.add(BusinessInvitation.ttl),
+      );
+      final Map<String, dynamic> inviteMap = invite.toCreateMap(
+        serverTimestamp: FieldValue.serverTimestamp(),
+      );
+      expect(inviteMap.keys.toSet(), <String>{
+        'id',
+        'businessId',
+        'inviteeEmail',
+        'displayName',
+        'role',
+        'status',
+        'invitedBy',
+        'acceptedByUid',
+        'createdAt',
+        'updatedAt',
+        'expiresAt',
+      });
+
+      final BusinessMembership member = BusinessMembership(
+        uid: 'u1',
+        businessId: 'biz-1',
+        role: UserRole.cashier,
+        createdAt: now,
+        updatedAt: now,
+        inviteId: 'inv-1',
+      );
+      expect(member.toMap().keys.toSet(), <String>{
+        'uid',
+        'role',
+        'isActive',
+        'createdAt',
+        'updatedAt',
+        'inviteId',
+      });
+      final BusinessMembership restored = BusinessMembership.fromMap(
+        'biz-1',
+        member.toMap(),
+      );
+      expect(restored.inviteId, 'inv-1');
     });
   });
 

@@ -13,6 +13,8 @@ class FirestorePaths {
   static const String categoriesCollection = 'categories';
   static const String productsCollection = 'products';
 
+  static const String invitationsCollection = 'invitations';
+
   // Business-scoped collections reserved for the multi-tenant layout.
   // Paths are declared here so future modules never hand-roll them; the
   // security rules currently deny access to these until their features
@@ -36,6 +38,9 @@ class FirestorePaths {
 
   static String members(String businessId) =>
       '${business(businessId)}/$membersCollection';
+
+  static String invitations(String businessId) =>
+      '${business(businessId)}/$invitationsCollection';
 
   static String categories(String businessId) =>
       '${business(businessId)}/$categoriesCollection';

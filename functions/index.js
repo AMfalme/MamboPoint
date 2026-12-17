@@ -1,5 +1,14 @@
 // MamboPoint trusted backend — employee provisioning callable.
 //
+// TEMPORARILY DISABLED (Spark plan): Cloud Functions deployment
+// requires the Blaze plan (Cloud Build API), so this callable is NOT
+// deployed and the Flutter client no longer invokes it — employee
+// onboarding uses Firestore invitations instead (see
+// lib/features/business/data/invitation_repository.dart). The source
+// is kept intact for reactivation after a future Blaze upgrade;
+// re-enable by restoring the "functions" entry in firebase.json and
+// deploying with `firebase deploy --only functions`.
+//
 // Why this exists: creating a Firebase Auth account from the owner's
 // signed-in client session (createUserWithEmailAndPassword) would
 // replace the owner's session with the new account. Privileged

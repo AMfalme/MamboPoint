@@ -1,55 +1,19 @@
-import 'dart:convert';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:http/http.dart' as http;
 
 import '../../../core/constants/firestore_paths.dart';
 import '../../../core/utils/error_mapper.dart';
 import '../../../models/business_membership.dart';
 import '../../../models/user_role.dart';
 
-/// Result of a successful trusted provisioning call.
-class ProvisionedEmployee {
-  const ProvisionedEmployee({
-    required this.uid,
-    required this.email,
-    required this.role,
-    required this.isNewUser,
-  });
-
-  final String uid;
-  final String email;
-  final UserRole role;
-
-  /// True when the callable created a brand-new Auth account (a
-  /// password-reset email was generated for them server-side).
-  final bool isNewUser;
-}
-
 /// Business member management: list/edit/deactivate/remove via
-/// Firestore membership documents (rules-governed), and employee
-/// provisioning via the trusted `provisionEmployee` callable.
-///
-/// Provisioning NEVER uses client-side `createUserWithEmailAndPassword`
-/// (that would replace the owner's session). The callable is invoked
-/// over its HTTPS endpoint with the caller's ID token — the same
-/// protocol `cloud_functions` uses — so no new package is required.
-/// The Admin SDK lives only in `functions/`.
+/// Firestore membership documents (rules-governed). Employee
+/// onboarding is invitation-based (see InvitationRepository) — this
+/// repository never creates Auth accounts, so no session is ever
+/// replaced and no trusted backend is required (Spark-safe).
 class MemberRepository {
-  MemberRepository(
-    this._firestore,
-    this._auth, {
-    http.Client? httpClient,
-    String? functionsBaseUrl,
-  }) : _http = httpClient ?? http.Client(),
-       _functionsBaseUrl = functionsBaseUrl;
+  MemberRepository(this._firestore);
 
   final FirebaseFirestore _firestore;
-  final FirebaseAuth _auth;
-  final http.Client _http;
-  final String? _functionsBaseUrl;
-
   CollectionReference<Map<String, dynamic>> _membersRef(String businessId) =>
       _firestore.collection(FirestorePaths.members(businessId));
 
@@ -210,101 +174,6 @@ class MemberRepository {
       throw mapError(
         error,
         fallbackMessage: 'We could not remove this employee.',
-      );
-    }
-  }
-
-  /// Provisions (or attaches) an employee via the trusted callable.
-  /// Endpoint: `https://us-central1-<project>.cloudfunctions.net/
-  /// provisionEmployee` (standard callable protocol over HTTPS with
-  /// the caller's ID token — no extra package needed). The callable
-  /// verifies token + membership + role authority server-side.
-  Future<ProvisionedEmployee> provisionEmployee({
-    required String businessId,
-    required String email,
-    required String displayName,
-    required UserRole role,
-  }) async {
-    final User? user = _auth.currentUser;
-    if (user == null) {
-      throw const AppException(
-        userMessage: ErrorMessages.sessionExpired,
-        code: 'no-session',
-      );
-    }
-    final String? idToken = await user.getIdToken();
-    if (idToken == null || idToken.isEmpty) {
-      throw const AppException(
-        userMessage: ErrorMessages.sessionExpired,
-        code: 'no-session',
-      );
-    }
-    final String base =
-        _functionsBaseUrl ??
-        'https://us-central1-mambo-point.cloudfunctions.net';
-    final Uri uri = Uri.parse('$base/provisionEmployee');
-
-    String step = 'step0:prepare';
-    try {
-      step = 'step1:callable-request';
-      final http.Response response = await _http.post(
-        uri,
-        headers: <String, String>{
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $idToken',
-        },
-        body: jsonEncode(<String, dynamic>{
-          'data': <String, dynamic>{
-            'businessId': businessId,
-            'email': email.trim(),
-            'displayName': displayName.trim(),
-            'role': role.value,
-          },
-        }),
-      );
-
-      step = 'step2:callable-response';
-      final dynamic decoded = jsonDecode(response.body);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final Map<String, dynamic>? errorMap = decoded is Map<String, dynamic>
-            ? decoded['error'] as Map<String, dynamic>?
-            : null;
-        final String serverMessage =
-            errorMap?['message']?.toString() ??
-            'We could not add this employee. Please try again.';
-        throw AppException(
-          userMessage: serverMessage,
-          technicalMessage:
-              'provisionEmployee HTTP ${response.statusCode}: $serverMessage',
-          code: errorMap?['status']?.toString() ?? 'provision-failed',
-        );
-      }
-      final Map<String, dynamic> result =
-          (decoded['result'] as Map<String, dynamic>?) ??
-          const <String, dynamic>{};
-      return ProvisionedEmployee(
-        uid: result['uid']?.toString() ?? '',
-        email: result['email']?.toString() ?? email.trim(),
-        role: UserRole.tryParse(result['role']?.toString()) ?? role,
-        isNewUser: result['isNewUser'] == true,
-      );
-    } on AppException {
-      rethrow;
-    } catch (error, stackTrace) {
-      final String? firebaseCode = error is FirebaseException
-          ? error.code
-          : null;
-      logError(
-        error,
-        stackTrace,
-        context:
-            'MemberRepository.provisionEmployee '
-            '[diagnostic step=$step firebaseCode=${firebaseCode ?? 'n/a'}]',
-        data: <String, Object?>{'businessId': businessId},
-      );
-      throw mapError(
-        error,
-        fallbackMessage: 'We could not add this employee. Please try again.',
       );
     }
   }

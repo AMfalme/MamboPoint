@@ -95,9 +95,10 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   }
 
   Widget buildUserManagementItem() {
-    if (!_canSee(AppDestination.userManagement)) {
-      return const SizedBox.shrink();
-    }
+    // Visible to managers AND to signed-in users without a role yet:
+    // the latter reach the "Invitations for me" acceptance section.
+    // (Write actions on the page itself stay manager-gated, and the
+    // rules enforce everything server-side regardless.)
     return _buildSingleItem(
       label: 'User Management',
       icon: Icons.person_outline_rounded,

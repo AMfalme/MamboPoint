@@ -50,13 +50,18 @@ class AuthGate extends ConsumerWidget {
           return const LoginPage();
         }
         final UserRole? role = ref.watch(currentUserRoleProvider);
-        return isBusinessUserRole(role) ? child : const LoginPage();
+        // Invitation acceptance: a signed-in user with no business
+        // role yet must still reach User Management to accept an
+        // invitation. The page itself is read-safe without a business,
+        // and all writes remain rules-governed.
+        final bool isInviteeLanding =
+            destination == AppDestination.userManagement;
+        return isBusinessUserRole(role) || isInviteeLanding
+            ? child
+            : const LoginPage();
       },
-      loading: () => const Scaffold(
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
-      ),
+      loading: () =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
       error: (_, __) => const LoginPage(),
     );
   }

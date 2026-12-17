@@ -20,6 +20,7 @@ class BusinessMembership {
     this.isActive = true,
     this.createdAt,
     this.updatedAt,
+    this.inviteId,
   });
 
   final String uid;
@@ -35,21 +36,28 @@ class BusinessMembership {
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
+  /// Invitation this membership was created from (audit link; null for
+  /// manager-created/founding memberships). The member rule freezes it
+  /// after creation (`unchanged('inviteId')` requires equality — a
+  /// legacy doc without the key reads as missing==missing only when
+  /// both sides omit it, so writes always emit the key, null if unset).
+  final String? inviteId;
+
   /// Whether this membership currently grants access.
   bool get grantsAccess => isActive;
 
   factory BusinessMembership.fromMap(
     String businessId,
     Map<String, dynamic> map,
-  ) =>
-      BusinessMembership(
-        uid: stringOrEmpty(map['uid']),
-        businessId: businessId,
-        role: UserRole.parseOrLeastPrivileged(map['role'] as String?),
-        isActive: boolFrom(map['isActive'], fallback: true),
-        createdAt: dateTimeFromFirestore(map['createdAt']),
-        updatedAt: dateTimeFromFirestore(map['updatedAt']),
-      );
+  ) => BusinessMembership(
+    uid: stringOrEmpty(map['uid']),
+    businessId: businessId,
+    role: UserRole.parseOrLeastPrivileged(map['role'] as String?),
+    isActive: boolFrom(map['isActive'], fallback: true),
+    createdAt: dateTimeFromFirestore(map['createdAt']),
+    updatedAt: dateTimeFromFirestore(map['updatedAt']),
+    inviteId: trimmedOrNull(map['inviteId']),
+  );
 
   factory BusinessMembership.fromDocument(
     DocumentSnapshot<Map<String, dynamic>> doc,
@@ -72,14 +80,13 @@ class BusinessMembership {
     required String uid,
     required String businessId,
     required FieldValue serverTimestamp,
-  }) =>
-      <String, dynamic>{
-        'uid': uid,
-        'role': UserRole.owner.value,
-        'isActive': true,
-        'createdAt': serverTimestamp,
-        'updatedAt': serverTimestamp,
-      };
+  }) => <String, dynamic>{
+    'uid': uid,
+    'role': UserRole.owner.value,
+    'isActive': true,
+    'createdAt': serverTimestamp,
+    'updatedAt': serverTimestamp,
+  };
 
   Map<String, dynamic> toMap() => <String, dynamic>{
     'uid': uid,
@@ -87,6 +94,7 @@ class BusinessMembership {
     'isActive': isActive,
     'createdAt': timestampFromFirestore(createdAt),
     'updatedAt': timestampFromFirestore(updatedAt),
+    'inviteId': inviteId,
   };
 
   BusinessMembership copyWith({
@@ -94,6 +102,7 @@ class BusinessMembership {
     bool? isActive,
     DateTime? createdAt,
     DateTime? updatedAt,
+    String? inviteId,
   }) => BusinessMembership(
     uid: uid,
     businessId: businessId,
@@ -101,6 +110,7 @@ class BusinessMembership {
     isActive: isActive ?? this.isActive,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    inviteId: inviteId ?? this.inviteId,
   );
 
   @override
@@ -112,11 +122,19 @@ class BusinessMembership {
           other.role == role &&
           other.isActive == isActive &&
           other.createdAt == createdAt &&
-          other.updatedAt == updatedAt;
+          other.updatedAt == updatedAt &&
+          other.inviteId == inviteId;
 
   @override
-  int get hashCode =>
-      Object.hash(uid, businessId, role, isActive, createdAt, updatedAt);
+  int get hashCode => Object.hash(
+    uid,
+    businessId,
+    role,
+    isActive,
+    createdAt,
+    updatedAt,
+    inviteId,
+  );
 
   @override
   String toString() =>

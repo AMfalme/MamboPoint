@@ -385,8 +385,10 @@ service cloud.firestore {
           && isBool(request.resource.data.isActive)
           && isTimestamp(request.resource.data.createdAt)
           && isTimestamp(request.resource.data.updatedAt)
+          && (request.resource.data.get('inviteId', null) == null
+                || isStr(request.resource.data.inviteId))
           && request.resource.data.keys().hasOnly([
-            'uid', 'role', 'isActive', 'createdAt', 'updatedAt',
+            'uid', 'role', 'isActive', 'createdAt', 'updatedAt', 'inviteId',
           ]);
       }
 
@@ -432,20 +434,47 @@ service cloud.firestore {
         return data.role == 'owner' && data.isActive == true;
       }
 
+      // Invitation acceptance: caller creates their OWN membership in
+      // the same transaction that flips a pending, unexpired invitation
+      // addressed to their verified email to 'accepted'. The member
+      // write is paired via the invitation's own after-state:
+      // exactly one accepted invitation for this uid+email in this
+      // business must exist post-transaction (checked by re-reading
+      // the invitation through the inviteId stored on the membership).
+      // Role comes from the invitation, never from the request alone.
+      function isInvitationAcceptance() {
+        let invitePath = /databases/$(database)/documents/businesses/$(businessId)/invitations/$(request.resource.data.inviteId);
+        return request.resource.data.uid == uid()
+          && request.resource.data.role ==
+               getAfter(invitePath).data.role
+          && getAfter(invitePath).data.inviteeEmail ==
+               request.auth.token.email.toLowerCase()
+          && getAfter(invitePath).data.status == 'accepted'
+          && getAfter(invitePath).data.acceptedByUid == uid()
+          && getAfter(invitePath).data.businessId == businessId;
+      }
+
       allow create: if isValidMemberDoc()
-        && (canManageBusiness(businessId) || isOwnerBootstrap())
-        // Anti-escalation: only the business owner (or an existing
-        // owner-role member) may create owner/admin memberships;
-        // the founding bootstrap is pinned to memberId == uid.
-        && (request.resource.data.role in ['manager', 'cashier', 'inventory_manager', 'staff']
-            || isOwnerBootstrap()
-            || (businessExists(businessId)
-                && businessData(businessId).ownerId == uid())
-            || roleFor(businessId) == 'owner');
+        && (
+          // Manager-created membership (no invitation link smuggling;
+          // privileged roles need the business owner / owner role).
+          ((canManageBusiness(businessId) || isOwnerBootstrap())
+            && request.resource.data.get('inviteId', null) == null
+            && (request.resource.data.role in ['manager', 'cashier', 'inventory_manager', 'staff']
+                || isOwnerBootstrap()
+                || (businessExists(businessId)
+                    && businessData(businessId).ownerId == uid())
+                || roleFor(businessId) == 'owner'))
+          // Invitation acceptance (own membership only, role pinned
+          // to the invitation, never privileged).
+          || (isInvitationAcceptance()
+              && request.resource.data.role in ['manager', 'cashier', 'inventory_manager', 'staff'])
+        );
 
       allow update: if canManageBusiness(businessId)
         && isValidMemberDoc()
         && unchanged('createdAt')
+        && unchanged('inviteId')
         // No self-escalation/self-deactivation: editing your OWN
         // membership may not change your role or active flag.
         && (uid() != memberId
@@ -457,6 +486,96 @@ service cloud.firestore {
 
       allow delete: if canManageBusiness(businessId)
         && !isBusinessOwnerMembership();
+    }
+
+    // -----------------------------------------------------------------
+    // businesses/{businessId}/invitations/{invitationId}
+    //
+    // Spark-safe employee onboarding (no Cloud Functions): owner/admin
+    // creates a pending invitation (email + non-privileged role);
+    // invitee signs in with that verified email and accepts in a
+    // transaction that also creates their membership. Single-use,
+    // expiring, never privileged.
+    // -----------------------------------------------------------------
+
+    match /businesses/{businessId}/invitations/{invitationId} {
+
+      function isValidInviteBase(data) {
+        return data.id == invitationId
+          && data.businessId == businessId
+          && isStr(data.inviteeEmail)
+          && data.inviteeEmail.size() >= 3
+          && data.inviteeEmail.size() <= 320
+          && data.inviteeEmail == data.inviteeEmail.lower()
+          && data.inviteeEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+          && data.role in ['manager', 'cashier', 'inventory_manager', 'staff']
+          && isTimestamp(data.createdAt)
+          && isTimestamp(data.updatedAt)
+          && isTimestamp(data.expiresAt)
+          && isStr(data.invitedBy)
+          && data.keys().hasOnly([
+            'id', 'businessId', 'inviteeEmail', 'displayName', 'role',
+            'status', 'invitedBy', 'createdAt', 'updatedAt', 'expiresAt',
+            'acceptedByUid',
+          ]);
+      }
+
+      function isPendingInviteCreate(data) {
+        return isValidInviteBase(data)
+          && data.status == 'pending'
+          && data.acceptedByUid == null
+          && (data.displayName == null
+              || (isStr(data.displayName) && data.displayName.size() <= 120))
+          && data.invitedBy == uid()
+          && exists(/databases/$(database)/documents/businesses/$(businessId))
+          && request.time < data.expiresAt;
+      }
+
+      // Members read all invitations (management UI); the invitee
+      // reads invitations addressed to their verified email. Invitee
+      // lists must constrain inviteeEmail to their own address.
+      allow read: if isMember(businessId)
+        || (isSignedIn()
+            && request.auth.token.email != null
+            && resource.data.inviteeEmail
+                 == request.auth.token.email.toLowerCase());
+
+      allow create: if canManageBusiness(businessId)
+        && isPendingInviteCreate(request.resource.data);
+
+      allow update: if isValidInviteBase(request.resource.data)
+        && (
+          // Revoke by a manager: pending -> revoked only.
+          (canManageBusiness(businessId)
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'revoked'
+            && unchanged('inviteeEmail')
+            && unchanged('role')
+            && unchanged('businessId')
+            && unchanged('invitedBy')
+            && unchanged('createdAt')
+            && unchanged('expiresAt')
+            && request.resource.data.acceptedByUid == null)
+          // Accept by the invitee: pending -> accepted only, paired
+          // with membership creation (members match validates via
+          // getAfter).
+          || (isSignedIn()
+            && resource.data.status == 'pending'
+            && request.time < resource.data.expiresAt
+            && resource.data.inviteeEmail
+                 == request.auth.token.email.toLowerCase()
+            && request.resource.data.status == 'accepted'
+            && request.resource.data.acceptedByUid == uid()
+            && unchanged('inviteeEmail')
+            && unchanged('role')
+            && unchanged('businessId')
+            && unchanged('invitedBy')
+            && unchanged('createdAt')
+            && unchanged('expiresAt')
+            && unchanged('displayName'))
+        );
+
+      allow delete: if false;
     }
 
     // -----------------------------------------------------------------
@@ -807,7 +926,7 @@ service cloud.firestore {
         let movementPath = /databases/$(database)/documents/businesses/$(businessId)/inventory_movements/$(request.resource.data.stockAdjustmentId);
         return canAdjustStock(businessId)
           && isStr(request.resource.data.stockAdjustmentId)
-          && getAfter(movementPath).exists()
+          && existsAfter(movementPath)
           && getAfter(movementPath).data.businessId == businessId
           && getAfter(movementPath).data.productId == productId
           && getAfter(movementPath).data.reason == 'adjustment'
