@@ -170,9 +170,10 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                   decoration: BoxDecoration(
                     boxShadow: <BoxShadow>[
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.18),
-                        blurRadius: 16,
-                        offset: const Offset(-4, 0),
+                        color: Colors.black.withValues(alpha: 0.10),
+                        blurRadius: 24,
+                        spreadRadius: -2,
+                        offset: const Offset(-8, 0),
                       ),
                     ],
                   ),
@@ -212,13 +213,17 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     AsyncValue<ProductListState> listState,
     bool canManage,
   ) {
+    final ThemeData theme = Theme.of(context);
+
     return RefreshIndicator(
+      color: theme.colorScheme.primary,
+      backgroundColor: theme.colorScheme.surface,
       onRefresh: () {
         return ref.read(productListProvider.notifier).refresh();
       },
       child: ListView(
         // AppShell already provides horizontal page padding.
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
         children: <Widget>[
           Center(
             child: ConstrainedBox(
@@ -231,8 +236,11 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                     showAddProduct: widget.showAddProduct,
                   ),
                   const SizedBox(height: AppSpacing.md),
-                  ProductFilters(searchController: _searchController),
-                  const SizedBox(height: AppSpacing.md),
+                  _Surface(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: ProductFilters(searchController: _searchController),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
                   _buildContent(context, listState, canManage),
                 ],
               ),
@@ -286,8 +294,12 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
   Widget _buildEmptyState(ProductListState state) {
     if (state.isEmptyBecauseOfFilters) {
       return _Surface(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xl,
+          vertical: AppSpacing.xl,
+        ),
         child: EmptyState(
-          icon: Icons.search_off,
+          icon: Icons.search_off_rounded,
           title: 'No products found',
           message:
               'Try a different product name, SKU or barcode, or clear your '
@@ -303,13 +315,17 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     }
 
     return _Surface(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xl,
+        vertical: AppSpacing.xl,
+      ),
       child: EmptyState(
         icon: Icons.inventory_2_outlined,
         title: 'No products yet',
         message:
             'Add your first product to start building your product catalogue.',
         actionLabel: widget.showAddProduct ? 'Add Product' : null,
-        actionIcon: Icons.add,
+        actionIcon: Icons.add_rounded,
         onAction: widget.showAddProduct
             ? (widget.onAddProduct ?? _navigateToAddProduct)
             : null,
@@ -361,15 +377,15 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
             );
           },
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const SizedBox(height: AppSpacing.md),
         LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             final bool wide =
                 constraints.maxWidth >= AppBreakpoints.tableMinWidth;
 
             if (wide && _viewMode == ProductViewMode.table) {
-              return Card(
-                clipBehavior: Clip.antiAlias,
+              return _Surface(
+                padding: EdgeInsets.zero,
                 child: ProductTable(
                   products: products,
                   canManage: canManage,
@@ -383,8 +399,8 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
             }
 
             if (constraints.maxWidth >= AppBreakpoints.gridMinWidth) {
-              return Card(
-                clipBehavior: Clip.antiAlias,
+              return _Surface(
+                padding: const EdgeInsets.all(AppSpacing.md),
                 child: ProductGrid(
                   products: products,
                   canManage: canManage,
@@ -438,7 +454,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
           },
         ),
         if (state.canLoadMore) ...<Widget>[
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.lg),
           Center(
             child: OutlinedButton.icon(
               onPressed: state.isLoadingMore ? null : () => _loadMore(context),
@@ -448,8 +464,21 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.expand_more, size: 18),
+                  : const Icon(Icons.expand_more_rounded, size: 18),
               label: Text(state.isLoadingMore ? 'Loading...' : 'Load more'),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: theme.colorScheme.surface,
+                side: BorderSide(
+                  color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
             ),
           ),
         ],
@@ -463,10 +492,11 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
                 fontSize: 12,
+                letterSpacing: 0.1,
               ),
             ),
           ),
-        const SizedBox(height: AppSpacing.lg),
+        const SizedBox(height: AppSpacing.xl),
       ],
     );
   }
@@ -647,6 +677,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     await showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text('Sale completed'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -672,13 +703,22 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                 label: 'M-PESA code',
                 value: payment.mpesaTransactionCode ?? '—',
               ),
-            const SizedBox(height: 8),
-            Text(
-              isCash
-                  ? 'Change: ${CurrencyFormatter.format(payment.changeGiven)}'
-                  : 'M-PESA payment recorded (unverified) — '
-                        'code ${payment.mpesaTransactionCode} kept for reconciliation.',
-              style: Theme.of(dialogContext).textTheme.bodySmall,
+            const SizedBox(height: AppSpacing.sm),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(
+                  dialogContext,
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                isCash
+                    ? 'Change: ${CurrencyFormatter.format(payment.changeGiven)}'
+                    : 'M-PESA payment recorded (unverified) — '
+                          'code ${payment.mpesaTransactionCode} kept for reconciliation.',
+                style: Theme.of(dialogContext).textTheme.bodySmall,
+              ),
             ),
           ],
         ),
@@ -742,6 +782,7 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text('Delete product?'),
         content: Text(
           'Delete "${product.name}"? It will be deactivated and removed '
@@ -808,6 +849,8 @@ class _PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool narrow =
@@ -819,17 +862,18 @@ class _PageHeader extends StatelessWidget {
           children: <Widget>[
             Text(
               'Products',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.w700,
-                letterSpacing: -0.2,
-                height: 1.2,
+                letterSpacing: -0.35,
+                color: theme.colorScheme.onSurface,
+                height: 1.15,
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 4),
             Text(
               'Manage your inventory and product information',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
                 height: 1.35,
               ),
             ),
@@ -838,14 +882,21 @@ class _PageHeader extends StatelessWidget {
 
         final Widget addButton = FilledButton.icon(
           onPressed: onAddProduct,
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('Add Product'),
           style: FilledButton.styleFrom(
+            elevation: 0,
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.lg,
-              vertical: 10,
+              vertical: 12,
             ),
-            textStyle: const TextStyle(fontWeight: FontWeight.w600),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            textStyle: const TextStyle(
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+            ),
           ),
         );
 
@@ -857,7 +908,7 @@ class _PageHeader extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               title,
-              const SizedBox(height: AppSpacing.sm),
+              const SizedBox(height: AppSpacing.md),
               Align(alignment: Alignment.centerLeft, child: addButton),
             ],
           );
@@ -876,28 +927,40 @@ class _PageHeader extends StatelessWidget {
   }
 }
 
-/// Consistent card surface for loading, error and empty states.
+/// Consistent elevated surface with subtle hairline border and soft radius.
 class _Surface extends StatelessWidget {
-  const _Surface({required this.child});
+  const _Surface({
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: AppSpacing.lg,
+      vertical: AppSpacing.md,
+    ),
+  });
 
   final Widget child;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    final ThemeData theme = Theme.of(context);
+    const BorderRadius radius = BorderRadius.all(Radius.circular(16));
+
+    return Material(
+      color: theme.colorScheme.surface,
+      elevation: 0,
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.md,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.65),
         ),
-        child: child,
       ),
+      child: Padding(padding: padding, child: child),
     );
   }
 }
 
-/// Product result count and loading indicator.
+/// Product result count pill and subtle loading indicator.
 class _ResultSummary extends StatelessWidget {
   const _ResultSummary({
     required this.count,
@@ -923,34 +986,53 @@ class _ResultSummary extends StatelessWidget {
     return Row(
       children: <Widget>[
         Flexible(
-          child: Text(
-            '$count $noun',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurface,
-              height: 1.2,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.55,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
+              ),
             ),
-          ),
-        ),
-        Flexible(
-          child: Text(
-            isSearch ? ' · filtered results' : ' · showing all',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontSize: 12,
-              height: 1.2,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    '$count $noun',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurface,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    isSearch ? ' · filtered results' : ' · showing all',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
         if (isReloading) ...<Widget>[
           const SizedBox(width: AppSpacing.sm),
           const SizedBox(
-            width: 12,
-            height: 12,
+            width: 14,
+            height: 14,
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ],
@@ -970,7 +1052,7 @@ class _ReceiptRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: <Widget>[
           Text(

@@ -11,6 +11,8 @@ import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/auth_gate.dart';
 import 'features/auth/presentation/login_page.dart';
 import 'features/auth/providers/session_providers.dart';
+import 'models/account_type.dart';
+import 'models/app_user.dart';
 import 'features/dashboard/presentation/dashboard_page.dart';
 import 'features/products/presentation/categories_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
@@ -66,6 +68,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
   ProviderSubscription<AsyncValue<User?>>? _authSubscription;
+  ProviderSubscription<AsyncValue<AppUser?>>? _profileSubscription;
 
   /// Whether the signed-in user may enter the private business area.
   bool get _isBusinessUser =>
@@ -136,39 +139,87 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
+    _currentDestination = AppDestination.loginAndSignup;
 
-    // If the user is already authenticated, start on the Dashboard;
-    // otherwise start on the Login/Signup landing page.
-    final authValue = ref.read(authStateChangesProvider);
-    if (authValue is AsyncData<User?> && authValue.value != null) {
-      _currentDestination = AppDestination.dashboard;
-    } else {
-      _currentDestination = AppDestination.loginAndSignup;
-    }
+    // Initial destination for app refresh with an existing session:
+    // the profile listener below resolves the right page once the profile
+    // loads. For now stay on Login/Signup until we know the account type.
+    _checkInitialDestination(ref);
 
-    // Logging out returns to the Login/Signup page at `/`. Listening (rather
-    // than watching in didChangeDependencies) also covers sign-out from
-    // anywhere in the app, not just on the first frame. Signing in from the
-    // landing page redirects to the Dashboard.
+    // Sign-out returns to the Login/Signup page at `/`. Sign-in redirects
+    // are resolved by [_profileSubscription] once the user profile loads,
+    // so we can distinguish business owners (Dashboard) from customers
+    // (Shop) without hardcoding account types.
     _authSubscription = ref.listenManual<AsyncValue<User?>>(
       authStateChangesProvider.select((AsyncValue<User?> value) => value),
       (AsyncValue<User?>? previous, AsyncValue<User?> next) {
         if (next is AsyncData<User?>) {
           if (next.value == null) {
             _resetToLogin();
-          } else if (_currentDestination == AppDestination.loginAndSignup) {
-            setState(() {
-              _currentDestination = AppDestination.dashboard;
-            });
           }
+          // Post-login redirect is handled by _profileSubscription.
         }
       },
     );
+
+    // Resolves the post-login landing page from the user's account type
+    // and business membership, reading live Firestore profile data.
+    _profileSubscription = ref.listenManual<AsyncValue<AppUser?>>(
+      currentUserProfileProvider,
+      (_, AsyncValue<AppUser?> next) {
+        _redirectAfterSignIn(ref, next);
+      },
+    );
+  }
+
+  /// Checks the initial auth/profile state on app refresh so a returning
+  /// user lands on the correct page without waiting for a stream emission.
+  void _checkInitialDestination(WidgetRef ref) {
+    final profileAsync = ref.read(currentUserProfileProvider);
+    if (profileAsync is! AsyncData<AppUser?>) return;
+    final profile = profileAsync.value;
+    if (profile == null) return;
+    _applyRedirect(ref, profile);
+  }
+
+  /// Redirects a newly signed-in user based on account type and business:
+  /// - Business owner with an existing business → Dashboard
+  /// - Business owner without a business → stay on Login/Signup
+  ///   (the Signup → CreateBusiness flow handles onboarding)
+  /// - Customer → Shop
+  void _redirectAfterSignIn(WidgetRef ref, AsyncValue<AppUser?> profileAsync) {
+    if (profileAsync is! AsyncData<AppUser?>) return;
+    _applyRedirect(ref, profileAsync.value);
+  }
+
+  /// Sets [_currentDestination] from the loaded profile. No-op if already
+  /// navigated away from Login/Signup (e.g. user clicked a sidebar item).
+  void _applyRedirect(WidgetRef ref, AppUser? profile) {
+    if (profile == null) return;
+    if (_currentDestination != AppDestination.loginAndSignup) return;
+
+    if (profile.accountType == AccountType.businessOwner) {
+      final businessId = ref.read(currentBusinessIdProvider);
+      if (businessId != null && businessId.isNotEmpty) {
+        // Returning business owner → existing business dashboard.
+        setState(() {
+          _currentDestination = AppDestination.dashboard;
+        });
+      }
+      // New business owner without a business → stay on Login/Signup;
+      // the Signup → CreateBusinessPage flow creates their first business.
+    } else {
+      // Customer → public Shop page.
+      setState(() {
+        _currentDestination = AppDestination.shop;
+      });
+    }
   }
 
   @override
   void dispose() {
     _authSubscription?.close();
+    _profileSubscription?.close();
     super.dispose();
   }
 

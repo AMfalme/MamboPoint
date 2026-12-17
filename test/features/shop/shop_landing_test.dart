@@ -197,7 +197,8 @@ void main() {
         email: 'shopper@example.com',
         displayName: 'Shopper',
       ),
-      startOnShop: true,
+      // Customers are auto-routed to the Shop on login; no need to push
+      // a second Shop route (startOnShop) as that would duplicate it.
     );
     await settle(tester);
 
