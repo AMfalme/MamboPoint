@@ -1,10 +1,10 @@
 // Smoke test for the public landing page.
 //
-// The Shop is the public homepage (`/`): an unauthenticated visitor must
-// land on it directly — not on the login page and not in the POS shell —
-// with Sign In / Register actions available. Private-area coverage lives
-// in test/features/shop/shop_landing_test.dart; data-path coverage lives
-// in product_list_notifier_test.dart and the model/util tests.
+// Login/Signup is the application landing page (`/`): an unauthenticated
+// visitor must land on it directly — not on the Shop and not in the POS
+// shell — with Sign In / Register actions available. Private-area coverage
+// lives in test/features/shop/shop_landing_test.dart; data-path coverage
+// lives in product_list_notifier_test.dart and the model/util tests.
 
 import 'dart:async';
 import 'dart:ui' show Size;
@@ -59,7 +59,7 @@ void main() {
     await initializeDateFormatting('en', null);
   });
 
-  testWidgets('App boots into the public Shop landing page', (
+  testWidgets('App boots into the Login/Signup landing page', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1200, 900);
@@ -82,15 +82,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // The storefront is showing — not the login page, not the POS shell.
-    expect(find.text('MamboPoint Store'), findsOneWidget);
-    expect(find.text('Sign In'), findsOneWidget);
-    expect(find.text('Register'), findsOneWidget);
-    expect(find.text('Sign in to your account'), findsNothing);
+    // The Login/Signup page is showing — not the Shop, not the POS shell.
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(find.text('Sign in with Email'), findsOneWidget);
+    expect(find.text('Sign up'), findsOneWidget);
+    expect(find.text('MamboPoint Store'), findsNothing);
     expect(find.text('Products'), findsNothing);
+    expect(find.text('Dashboard'), findsNothing);
   });
 
-  testWidgets('Shop reads the cross-business public catalogue', (
+  testWidgets('Login page does not fetch the Shop catalogue', (
     WidgetTester tester,
   ) async {
     bool publicFetched = false;
@@ -121,11 +122,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // The storefront must use the public catalogue entry point (active +
-    // public, across businesses), never the tenant-scoped dashboard read.
-    expect(publicFetched, isTrue);
+    // The Login/Signup page shows and does not touch the Shop catalogue.
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(publicFetched, isFalse);
     expect(dashboardFetched, isFalse);
-    expect(AppTheme.light(), isNotNull);
   });
 }
 

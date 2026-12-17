@@ -26,6 +26,11 @@ enum AppDestination {
 
   customers(label: 'Customers', icon: Icons.people_outline_rounded),
   shop(label: 'Shop', icon: Icons.shop_outlined, requiresAuthentication: false),
+  loginAndSignup(
+    label: 'Login',
+    icon: Icons.login_outlined,
+    requiresAuthentication: false,
+  ),
   sales(label: 'Sales', icon: Icons.show_chart_rounded),
   settings(label: 'Settings', icon: Icons.settings_outlined),
   userManagement(label: 'User Management', icon: Icons.person_outline_rounded);

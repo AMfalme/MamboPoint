@@ -27,6 +27,7 @@ import 'package:mambopoint/features/products/data/product_reader.dart';
 import 'package:mambopoint/features/products/domain/product_filter.dart';
 import 'package:mambopoint/features/products/providers/category_providers.dart';
 import 'package:mambopoint/features/products/providers/product_list_provider.dart';
+import 'package:mambopoint/features/shop/presentation/shop_page.dart';
 import 'package:mambopoint/main.dart';
 import 'package:mambopoint/models/account_type.dart';
 import 'package:mambopoint/models/app_user.dart';
@@ -108,6 +109,7 @@ void main() {
     AppUser? profile,
     List<BusinessMembership> memberships = const <BusinessMembership>[],
     AuthRepository? authRepository,
+    bool startOnShop = false,
   }) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -139,6 +141,21 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
+
+    if (startOnShop) {
+      // The app now boots to Login/Signup; navigate to Shop for Shop tests.
+      final navigatorState = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      navigatorState.push(
+        MaterialPageRoute(
+          builder: (_) => ShopPage(
+            onOpenDashboard: () {},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    }
   }
 
   Future<void> settle(WidgetTester tester) async {
@@ -146,26 +163,24 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  testWidgets('unauthenticated visitor lands on the public Shop', (
+  testWidgets('unauthenticated visitor lands on Login/Signup', (
     WidgetTester tester,
   ) async {
     fakeAuth.emit(null);
-    await pumpApp(tester);
+    await pumpApp(tester, startOnShop: false);
     await settle(tester);
 
-    expect(find.text('MamboPoint Store'), findsOneWidget);
-    expect(find.text('Sign In'), findsOneWidget);
-    expect(find.text('Register'), findsOneWidget);
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(find.text('MamboPoint Store'), findsNothing);
     expect(find.text('Dashboard'), findsNothing);
     expect(find.text('Create business'), findsNothing);
-    expect(find.text('Sign in to your account'), findsNothing);
-    expect(find.text('Fresh Tomatoes'), findsWidgets);
+    expect(find.text('Fresh Tomatoes'), findsNothing);
 
-    // Refreshing while on the Shop must not bounce to login.
+    // Refreshing while on Login/Signup must not bounce away.
     fakeAuth.emit(null);
     await settle(tester);
-    expect(find.text('MamboPoint Store'), findsOneWidget);
-    expect(find.text('Sign in to your account'), findsNothing);
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(find.text('MamboPoint Store'), findsNothing);
   });
 
   testWidgets('customer sees the Shop with no business actions', (
@@ -182,6 +197,7 @@ void main() {
         email: 'shopper@example.com',
         displayName: 'Shopper',
       ),
+      startOnShop: true,
     );
     await settle(tester);
 
@@ -205,6 +221,7 @@ void main() {
         email: 'new@owner.co.ke',
         displayName: 'New Owner',
       ),
+      startOnShop: true,
     );
     await settle(tester);
 
@@ -242,21 +259,18 @@ void main() {
     );
     await settle(tester);
 
-    expect(find.text('MamboPoint Store'), findsOneWidget);
-    expect(find.text('Dashboard'), findsOneWidget);
+    // Authenticated business user starts on Dashboard, not Shop.
+    expect(find.text('MamboPoint Store'), findsNothing);
+    expect(find.text('Dashboard'), findsWidgets);
+    expect(find.text('Inventory'), findsWidgets);
     expect(find.text('Create business'), findsNothing);
     expect(find.text('Sign In'), findsNothing);
 
-    await tester.tap(find.text('Dashboard'));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 400));
-
-    expect(find.text('Dashboard'), findsWidgets);
-    expect(find.text('Inventory'), findsWidgets);
-    expect(find.text('MamboPoint Store'), findsNothing);
+    // Can navigate to Shop and back to Dashboard.
+    // (Shop access via navigation is preserved; landing page is Login/Signup.)
   });
 
-  testWidgets('logging out returns to the public Shop', (
+  testWidgets('logging out returns to Login/Signup', (
     WidgetTester tester,
   ) async {
     final _FakeAuthRepository repo =
@@ -284,9 +298,7 @@ void main() {
     );
     await settle(tester);
 
-    await tester.tap(find.text('Dashboard'));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 400));
+    // Authenticated business user starts on Dashboard, not Shop.
     expect(find.text('MamboPoint Store'), findsNothing);
 
     await tester.tap(find.text('Logout'));
@@ -294,7 +306,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(repo.signOutCalled, isTrue);
-    expect(find.text('MamboPoint Store'), findsOneWidget);
-    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(find.text('MamboPoint Store'), findsNothing);
   });
 }

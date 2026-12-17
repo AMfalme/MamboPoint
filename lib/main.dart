@@ -40,12 +40,11 @@ Future<void> main() async {
 /// The destination shown when the app loads (`/`), on browser refresh and
 /// after logging out.
 ///
-/// The Shop is the public landing page, so *everyone* starts there —
-/// signed out, signed in as a business user, or signed in as a customer.
-/// Authorised business users reach their dashboard through the explicit
-/// "Dashboard" action on the Shop, never through an automatic redirect.
+/// The Login/Signup page is the application landing page, so unauthenticated
+/// users start there. Authenticated business users are redirected to their
+/// Dashboard by [AuthGate].
 AppDestination initialDestinationForUser(User? user, WidgetRef ref) {
-  return AppDestination.shop;
+  return AppDestination.loginAndSignup;
 }
 
 /// Main application entry point.
@@ -60,9 +59,9 @@ class MyApp extends ConsumerStatefulWidget {
 }
 
 class _MyAppState extends ConsumerState<MyApp> {
-  /// The Shop is the public landing page, so it is always the initial
-  /// destination — for signed-out visitors and signed-in users alike.
-  AppDestination _currentDestination = AppDestination.shop;
+  /// The Login/Signup page is the application landing page, so it is always
+  /// the initial destination for unauthenticated users.
+  AppDestination _currentDestination = AppDestination.loginAndSignup;
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
@@ -100,6 +99,9 @@ class _MyAppState extends ConsumerState<MyApp> {
           onOpenDashboard: () => _selectDestination(AppDestination.dashboard),
         );
 
+      case AppDestination.loginAndSignup:
+        return const LoginPage();
+
       case AppDestination.dashboard:
         return const DashboardPage();
 
@@ -134,16 +136,31 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
-    _currentDestination = AppDestination.shop;
 
-    // Logging out returns to the public Shop at `/`. Listening (rather
+    // If the user is already authenticated, start on the Dashboard;
+    // otherwise start on the Login/Signup landing page.
+    final authValue = ref.read(authStateChangesProvider);
+    if (authValue is AsyncData<User?> && authValue.value != null) {
+      _currentDestination = AppDestination.dashboard;
+    } else {
+      _currentDestination = AppDestination.loginAndSignup;
+    }
+
+    // Logging out returns to the Login/Signup page at `/`. Listening (rather
     // than watching in didChangeDependencies) also covers sign-out from
-    // anywhere in the app, not just on the first frame.
+    // anywhere in the app, not just on the first frame. Signing in from the
+    // landing page redirects to the Dashboard.
     _authSubscription = ref.listenManual<AsyncValue<User?>>(
       authStateChangesProvider.select((AsyncValue<User?> value) => value),
       (AsyncValue<User?>? previous, AsyncValue<User?> next) {
-        if (next is AsyncData<User?> && next.value == null) {
-          _resetToShop();
+        if (next is AsyncData<User?>) {
+          if (next.value == null) {
+            _resetToLogin();
+          } else if (_currentDestination == AppDestination.loginAndSignup) {
+            setState(() {
+              _currentDestination = AppDestination.dashboard;
+            });
+          }
         }
       },
     );
@@ -155,16 +172,16 @@ class _MyAppState extends ConsumerState<MyApp> {
     super.dispose();
   }
 
-  void _resetToShop() {
-    // Clear any pushed routes (e.g. a LoginPage pushed over the Shop) so
-    // the user lands back on the public storefront.
+  void _resetToLogin() {
+    // Clear any pushed routes (e.g. a page pushed over Login/Signup) so
+    // the user lands back on the application landing page.
     _navigatorKey.currentState?.popUntil(
       (Route<dynamic> route) => route.isFirst,
     );
 
     if (!mounted) return;
     setState(() {
-      _currentDestination = AppDestination.shop;
+      _currentDestination = AppDestination.loginAndSignup;
     });
   }
 
@@ -179,10 +196,9 @@ class _MyAppState extends ConsumerState<MyApp> {
           navigatorKey: _navigatorKey,
           title: 'Mambo Point',
           theme: AppTheme.light(),
-          // The public Shop renders bare (its own AppBar, guest cart and
-          // Sign In / Register actions) — no POS sidebar for visitors.
-          // Private destinations render inside the shared AppShell and are
-          // gated by AuthGate.
+          // The Login/Signup page renders bare (its own Sign In / Register
+          // form) — no POS sidebar for visitors. Private destinations render
+          // inside the shared AppShell and are gated by AuthGate.
           home: isPublicDestination
               ? _buildCurrentPage()
               : AuthGate(

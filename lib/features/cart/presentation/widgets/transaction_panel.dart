@@ -11,7 +11,7 @@ import '../../providers/cart_provider.dart';
 /// Mirrors the reference design: a titled header with an info affordance, a
 /// Quantity/Price column header, one row per line item showing quantity, name,
 /// unit price and line total, then the running total above a single primary
-/// PAY NOW action.
+/// COMPLETE SALE action.
 ///
 /// Presentation + checkout trigger. It reads and writes [cartProvider]
 /// for the in-progress lines; completing the sale (repricing from
@@ -26,11 +26,11 @@ class TransactionPanel extends ConsumerWidget {
     this.infoTooltip = 'Completes the sale against your business stock.',
   });
 
-  /// Raised by PAY NOW. Left null the button is disabled rather than pretending
+  /// Raised by COMPLETE SALE. Left null the button is disabled rather than pretending
   /// to take a payment.
   final VoidCallback? onCheckout;
 
-  /// True while a checkout transaction is in flight: PAY NOW disables
+  /// True while a checkout transaction is in flight: COMPLETE SALE disables
   /// and shows progress so a double-tap cannot submit twice.
   final bool isCheckingOut;
 
@@ -97,7 +97,7 @@ class TransactionPanel extends ConsumerWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.point_of_sale_rounded, size: 20),
-                label: Text(isCheckingOut ? 'COMPLETING SALE…' : 'PAY NOW'),
+                label: Text(isCheckingOut ? 'COMPLETING SALE…' : 'COMPLETE SALE'),
                 style: FilledButton.styleFrom(
                   // The mint fill is the loudest element in the panel, which is
                   // correct: it is the one action that ends the sale.
@@ -432,7 +432,7 @@ class _StepperButton extends StatelessWidget {
   }
 }
 
-/// Running total, sitting directly above PAY NOW.
+/// Running total, sitting directly above COMPLETE SALE.
 class _TotalRow extends StatelessWidget {
   const _TotalRow({required this.total});
 
