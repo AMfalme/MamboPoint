@@ -1,14 +1,34 @@
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class DashboardPage extends StatelessWidget {
+import '../../../core/providers/firebase_providers.dart';
+import '../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/error_mapper.dart';
+import '../../../features/auth/providers/session_providers.dart';
+import '../../../features/dashboard/data/dashboard_repository.dart';
+import '../../../features/dashboard/providers/dashboard_providers.dart';
+import '../../../models/product.dart';
+import '../../../features/sales/data/sale_models.dart';
+
+class DashboardPage extends ConsumerWidget {
   const DashboardPage({super.key});
 
   static const Color green = Color(0xFF287A52);
   static const Color background = Color(0xFFF5F8F6);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Watch dashboard data streams
+    final salesAsync = ref.watch(watchSalesProvider);
+    final productsAsync = ref.watch(watchProductsProvider);
+    final todaySalesAsync = ref.watch(todaySalesProvider);
+    final ordersTodayAsync = ref.watch(ordersTodayProvider);
+    final estimatedProfitAsync = ref.watch(estimatedProfitProvider);
+    final lowStockAsync = ref.watch(lowStockProvider);
+    final recentTransactionsAsync = ref.watch(recentTransactionsProvider);
+    final salesOverviewAsync = ref.watch(salesOverviewProvider);
+
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
@@ -45,19 +65,24 @@ class DashboardPage extends StatelessWidget {
               const SizedBox(height: 24),
               _sectionTitle('Business overview'),
               const SizedBox(height: 14),
-              _statisticsGrid(),
+              _statisticsGrid(
+                todaySales: todaySalesAsync,
+                ordersToday: ordersTodayAsync,
+                estimatedProfit: estimatedProfitAsync,
+                lowStock: lowStockAsync,
+              ),
               const SizedBox(height: 28),
               _sectionTitle('Sales overview'),
               const SizedBox(height: 14),
-              _salesCard(),
+              _salesCard(salesOverview: salesOverviewAsync),
               const SizedBox(height: 28),
               _sectionTitle('Recent transactions'),
               const SizedBox(height: 14),
-              _transactionsCard(),
+              _transactionsCard(recentTransactions: recentTransactionsAsync),
               const SizedBox(height: 28),
               _sectionTitle('Inventory alerts'),
               const SizedBox(height: 14),
-              _inventoryCard(),
+              _inventoryCard(productsAsync: productsAsync),
               const SizedBox(height: 28),
               _sectionTitle('Quick actions'),
               const SizedBox(height: 14),
@@ -105,7 +130,12 @@ class DashboardPage extends StatelessWidget {
     );
   }
 
-  Widget _statisticsGrid() {
+  Widget _statisticsGrid({
+    required AsyncValue<double> todaySales,
+    required AsyncValue<int> ordersToday,
+    required AsyncValue<double> estimatedProfit,
+    required AsyncValue<List<Product>> lowStock,
+  }) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth > 700
@@ -114,34 +144,49 @@ class DashboardPage extends StatelessWidget {
                 ? 2
                 : 1;
 
+        // Helper to build a stat card from an AsyncValue
+        Widget buildStatCard(AsyncValue<double> value, String title, IconData icon, Color color, String subtitle) {
+          return value.when(
+            data: (data) => _statCard(
+              title,
+              'KES ${data.toStringAsFixed(0)}',
+              icon,
+              color,
+              subtitle,
+            ),
+            loading: () => _statCard(title, 'Loading...', icon, color, subtitle),
+            error: (err, stack) => _statCard(title, 'Error', icon, color, subtitle),
+          );
+        }
+
+        Widget buildStatCardInt(AsyncValue<int> value, String title, IconData icon, Color color, String subtitle) {
+          return value.when(
+            data: (data) => _statCard(
+              title,
+              data.toString(),
+              icon,
+              color,
+              subtitle,
+            ),
+            loading: () => _statCard(title, 'Loading...', icon, color, subtitle),
+            error: (err, stack) => _statCard(title, 'Error', icon, color, subtitle),
+          );
+        }
+
         final cards = [
-          _statCard(
-            'Today\'s sales',
-            'KES 24,850',
-            Icons.payments_outlined,
-            green,
-            '+12.5% vs yesterday',
-          ),
-          _statCard(
-            'Orders today',
-            '38',
-            Icons.shopping_bag_outlined,
-            Colors.blue,
-            'Orders received',
-          ),
-          _statCard(
-            'Estimated profit',
-            'KES 6,420',
-            Icons.trending_up,
-            Colors.purple,
-            'Today\'s estimate',
-          ),
-          _statCard(
-            'Low-stock items',
-            '7',
-            Icons.inventory_2_outlined,
-            Colors.orange,
-            'Require attention',
+          buildStatCard(todaySales, 'Today\'s sales', Icons.payments_outlined, green, '+12.5% vs yesterday'),
+          buildStatCardInt(ordersToday, 'Orders today', Icons.shopping_bag_outlined, Colors.blue, 'Orders received'),
+          buildStatCard(estimatedProfit, 'Estimated profit', Icons.trending_up, Colors.purple, 'Today\'s estimate'),
+          lowStock.when(
+            data: (products) => _statCard(
+              'Low-stock items',
+              '${products.length}',
+              Icons.inventory_2_outlined,
+              Colors.orange,
+              'Require attention',
+            ),
+            loading: () => _statCard('Low-stock items', 'Loading...', Icons.inventory_2_outlined, Colors.orange, 'Require attention'),
+            error: (err, stack) => _statCard('Low-stock items', 'Error', Icons.inventory_2_outlined, Colors.orange, 'Require attention'),
           ),
         ];
 
@@ -224,149 +269,170 @@ class DashboardPage extends StatelessWidget {
     );
   }
 
-  Widget _salesCard() {
-    final sales = [12.5, 18.5, 14.8, 24.8, 21.0, 28.5, 19.5];
-    final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  Widget _salesCard({required AsyncValue<List<double>> salesOverview}) {
+    return salesOverview.when(
+      data: (sales) {
+        final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: _cardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'KES 24,850',
-            style: TextStyle(
-              fontSize: 25,
-              fontWeight: FontWeight.w800,
-            ),
+        return Container(
+          padding: const EdgeInsets.all(18),
+          decoration: _cardDecoration(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'KES ${sales.last}',
+                style: const TextStyle(
+                  fontSize: 25,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Daily sales performance',
+                style: TextStyle(color: Colors.grey.shade600),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                height: 150,
+                child: CustomPaint(
+                  size: const Size(double.infinity, 150),
+                  painter: _SalesChartPainter(sales),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: days
+                    .map(
+                      (day) => Text(
+                        day,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Daily sales performance',
-            style: TextStyle(color: Colors.grey.shade600),
-          ),
-          const SizedBox(height: 24),
-          SizedBox(
-            height: 150,
-            child: CustomPaint(
-              size: const Size(double.infinity, 150),
-              painter: _SalesChartPainter(sales),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: days
-                .map(
-                  (day) => Text(
-                    day,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                )
-                .toList(),
-          ),
-        ],
-      ),
+        );
+      },
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (err, stack) => const Center(child: Text('Failed to load sales overview')),
     );
   }
 
-  Widget _transactionsCard() {
-    final transactions = [
-      ['MP-1024', 'Jane Wanjiku', 'KES 2,450', 'Completed'],
-      ['MP-1023', 'Peter Otieno', 'KES 1,200', 'Completed'],
-      ['MP-1022', 'Mary Achieng', 'KES 850', 'Pending'],
-    ];
+  Widget _transactionsCard({
+    required AsyncValue<List<Sale>> recentTransactions,
+  }) {
+    return recentTransactions.when(
+      data: (transactions) {
+        return Container(
+          decoration: _cardDecoration(),
+          child: Column(
+            children: transactions.map((transaction) {
+              final completed = transaction.payment.status == PaymentStatus.completed;
 
-    return Container(
-      decoration: _cardDecoration(),
-      child: Column(
-        children: transactions.map((transaction) {
-          final completed = transaction[3] == 'Completed';
-
-          return ListTile(
-            leading: const CircleAvatar(
-              backgroundColor: Color(0xFFE7F2EB),
-              child: Icon(
-                Icons.receipt_long_outlined,
-                color: green,
-                size: 20,
-              ),
-            ),
-            title: Text(
-              transaction[1],
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-            ),
-            subtitle: Text(
-              transaction[0],
-              style: const TextStyle(fontSize: 11),
-            ),
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  transaction[2],
+              return ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFE7F2EB),
+                  child: Icon(
+                    Icons.receipt_long_outlined,
+                    color: green,
+                    size: 20,
+                  ),
+                ),
+                title: Text(
+                  transaction.soldBy,
                   style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                subtitle: Text(
+                  transaction.id,
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _formatCurrency(transaction.total),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                    Text(
+                      _formatStatus(transaction.payment.status),
+                      style: TextStyle(
+                        color: completed ? green : Colors.orange,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        );
+      },
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (err, stack) => const Center(child: Text('Failed to load transactions')),
+    );
+  }
+
+  String _formatCurrency(double amount) {
+    return 'KES ${amount.toStringAsFixed(0)}';
+  }
+
+  String _formatStatus(dynamic status) {
+    if (status == PaymentStatus.completed) {
+      return 'Completed';
+    }
+    return 'Pending';
+  }
+
+  Widget _inventoryCard({required AsyncValue<List<Product>> productsAsync}) {
+    return productsAsync.when(
+      data: (products) {
+        return Container(
+          decoration: _cardDecoration(),
+          child: Column(
+            children: products.map((product) {
+              final isLow = product.stockStatus == StockStatus.lowStock || product.stockStatus == StockStatus.outOfStock;
+              final color = isLow ? Colors.red : Colors.orange;
+
+              return ListTile(
+                leading: const Icon(
+                  Icons.inventory_2_outlined,
+                  color: green,
+                ),
+                title: Text(
+                  product.name,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+                trailing: Text(
+                  '${product.stockQuantity} remaining',
+                  style: TextStyle(
+                    color: color,
                     fontWeight: FontWeight.w700,
                     fontSize: 12,
                   ),
                 ),
-                Text(
-                  transaction[3],
-                  style: TextStyle(
-                    color: completed ? green : Colors.orange,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  Widget _inventoryCard() {
-    final products = [
-      ['Cooking oil (1L)', '3 remaining', Colors.red],
-      ['Sugar (2kg)', '5 remaining', Colors.orange],
-      ['Rice (5kg)', '6 remaining', Colors.orange],
-    ];
-
-    return Container(
-      decoration: _cardDecoration(),
-      child: Column(
-        children: products.map((product) {
-          return ListTile(
-            leading: const Icon(
-              Icons.inventory_2_outlined,
-              color: green,
-            ),
-            title: Text(
-              product[0] as String,
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-              ),
-            ),
-            trailing: Text(
-              product[1] as String,
-              style: TextStyle(
-                color: product[2] as Color,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
-              ),
-            ),
-          );
-        }).toList(),
-      ),
+              );
+            }).toList(),
+          ),
+        );
+      },
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (err, stack) => const Center(child: Text('Failed to load inventory')),
     );
   }
 
