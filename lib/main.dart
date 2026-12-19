@@ -20,6 +20,7 @@ import 'features/products/presentation/products_page.dart';
 import 'features/products/presentation/stock_levels_page.dart';
 import 'features/business/presentation/user_management_page.dart';
 import 'features/sales/presentation/stock_adjustments_page.dart';
+import 'features/purchases/presentation/add_purchase_page.dart';
 import 'features/shop/presentation/shop_page.dart';
 import 'firebase_options.dart';
 
@@ -119,6 +120,9 @@ class _MyAppState extends ConsumerState<MyApp> {
 
       case AppDestination.stockLevels:
         return StockLevelsPage(onSelectDestination: _selectDestination);
+
+      case AppDestination.purchases:
+        return const AddPurchasePage();
 
       case AppDestination.stockAdjustments:
         return const StockAdjustmentsPage();

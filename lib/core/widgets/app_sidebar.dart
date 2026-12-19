@@ -44,8 +44,11 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
         widget.current == AppDestination.stockAdjustments)
       'Inventory',
     if (widget.current == AppDestination.sales ||
-        widget.current == AppDestination.customers)
+        widget.current == AppDestination.customers ||
+        widget.current == AppDestination.purchases)
       'Sales',
+    if (widget.current == AppDestination.purchases)
+      'Purchases',
   };
 
   List<_SubmenuItem> _inventoryChildren() {
@@ -220,7 +223,14 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 _buildGroup(
                   label: 'Purchases',
                   icon: Icons.shopping_cart_outlined,
+                  selected: widget.current == AppDestination.purchases,
                   children: [
+                    _SubmenuItem(
+                      label: 'Add Purchase',
+                      icon: Icons.add_shopping_cart_outlined,
+                      selected: widget.current == AppDestination.purchases,
+                      onTap: () => _selectDestination(AppDestination.purchases),
+                    ),
                     _SubmenuItem(
                       label: 'Suppliers',
                       icon: Icons.local_shipping_outlined,
