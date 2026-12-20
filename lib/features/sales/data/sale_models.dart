@@ -9,10 +9,7 @@ enum PaymentMethod {
 
   const PaymentMethod(this.value, this.label);
 
-  /// Value stored in Firestore (`sales/{saleId}.paymentMethod`).
   final String value;
-
-  /// Human-readable label for the UI/success message.
   final String label;
 
   static PaymentMethod? tryParse(String? raw) {
@@ -26,19 +23,12 @@ enum PaymentMethod {
 }
 
 /// Lifecycle of a recorded payment.
-///
-/// * [recorded] - payment details captured but not independently
-///   verified. M-PESA sales use this: the confirmation code is stored
-///   for manual verification/reconciliation, never claimed as verified.
-/// * [completed] - cash accepted and checkout completed (cash needs no
-///   external verification).
 enum PaymentStatus {
   recorded('recorded'),
   completed('completed');
 
   const PaymentStatus(this.value);
 
-  /// Value stored in Firestore (`sales/{saleId}.paymentStatus`).
   final String value;
 
   static PaymentStatus? tryParse(String? raw) {
@@ -51,15 +41,7 @@ enum PaymentStatus {
   }
 }
 
-/// Immutable payment facts captured at checkout, persisted flat on the
-/// sale document (the rules pin the exact key set).
-///
-/// Invariants enforced by the factories:
-/// * cash: `amountReceived >= amountDue > 0`, `changeGiven` derived,
-///   status `completed`, code `null`;
-/// * mpesa: `amountReceived == amountDue`, `changeGiven == 0`,
-///   status `recorded` (unverified manual reference), code trimmed +
-///   uppercased, 5-32 letters/digits.
+/// Immutable payment facts captured at checkout.
 class SalePayment {
   const SalePayment({
     required this.method,
@@ -70,8 +52,6 @@ class SalePayment {
     this.mpesaTransactionCode,
   });
 
-  /// Cash payment. Throws [ArgumentError] on invalid amounts - callers
-  /// validate in the form first, so this is a programming-error guard.
   factory SalePayment.cash({
     required double amountDue,
     required double amountReceived,
@@ -95,8 +75,6 @@ class SalePayment {
     );
   }
 
-  /// M-PESA payment recorded by confirmation code (unverified).
-  /// [rawCode] is trimmed and uppercased; must be 5-32 letters/digits.
   factory SalePayment.mpesa({
     required double amountDue,
     required String rawCode,
@@ -117,17 +95,13 @@ class SalePayment {
       amountDue: amountDue,
       amountReceived: amountDue,
       changeGiven: 0,
-      // Recorded, never "verified": automated confirmation is not
-      // implemented; the code is kept for manual reconciliation.
       status: PaymentStatus.recorded,
       mpesaTransactionCode: code,
     );
   }
 
-  /// Normalizes a confirmation code as typed/pasted by the customer.
   static String normalizeMpesaCode(String raw) => raw.trim().toUpperCase();
 
-  /// 5-32 characters, letters and digits only (after normalization).
   static bool isValidMpesaCode(String normalized) =>
       normalized.length >= minMpesaCodeLength &&
       normalized.length <= maxMpesaCodeLength &&
@@ -141,11 +115,8 @@ class SalePayment {
   final double amountReceived;
   final double changeGiven;
   final PaymentStatus status;
-
-  /// Uppercase M-PESA confirmation code; `null` for cash.
   final String? mpesaTransactionCode;
 
-  /// Flat fields written onto the sale document.
   Map<String, dynamic> toMap() => <String, dynamic>{
     'paymentMethod': method.value,
     'amountDue': amountDue,
@@ -162,8 +133,7 @@ class SalePayment {
     final PaymentStatus? status = PaymentStatus.tryParse(
       map['paymentStatus'] as String?,
     );
-    // Legacy sales (written before payment capture) parse as zeroed
-    // cash/recorded so history reads never crash.
+
     return SalePayment(
       method: method ?? PaymentMethod.cash,
       amountDue: doubleFrom(map['amountDue']),
@@ -203,14 +173,6 @@ class SalePayment {
 }
 
 /// One completed POS sale.
-///
-/// Document: `businesses/{businessId}/sales/{saleId}`
-///
-/// Items are historical snapshots (name/SKU/unit/unit price at the moment
-/// of sale), so later product edits never rewrite sale history — the
-/// same approach `OrderItem` already uses for guest orders. Totals are
-/// computed transactionally from Firestore product prices at checkout;
-/// this model only *records* the outcome.
 class Sale {
   const Sale({
     required this.id,
@@ -228,26 +190,12 @@ class Sale {
   final String id;
   final String businessId;
   final List<SaleItem> items;
-
-  /// Sum of line totals, computed inside the checkout transaction.
   final double total;
-
-  /// Distinct product lines.
   final int itemCount;
-
-  /// Total units sold.
   final int totalQuantity;
-
-  /// Uid of the user who completed the sale.
   final String soldBy;
-
-  /// How this sale was paid (see [SalePayment]).
   final SalePayment payment;
-
-  /// ISO-4217 currency stamped from the business document at
-  /// checkout (never hard-coded per sale beyond the legacy default).
   final String currency;
-
   final DateTime? createdAt;
 
   factory Sale.fromMap(String id, Map<String, dynamic> map) => Sale(
@@ -324,7 +272,7 @@ String _currencyOrDefault(Object? value) {
   return code.length == 3 ? code : 'KES';
 }
 
-/// One line of a completed sale: a point-in-time product snapshot.
+/// One line of a completed sale.
 class SaleItem {
   const SaleItem({
     required this.productId,
@@ -339,10 +287,7 @@ class SaleItem {
   final String productName;
   final String sku;
   final String unit;
-
-  /// Selling price read from Firestore inside the checkout transaction.
   final double unitPrice;
-
   final int quantity;
 
   double get lineTotal => unitPrice * quantity;
@@ -386,7 +331,7 @@ class SaleItem {
       'SaleItem($productId x$quantity @ $unitPrice = $lineTotal)';
 }
 
-/// Kind of manual stock adjustment (see [InventoryMovement]).
+/// Kind of manual stock adjustment.
 enum AdjustmentType {
   increase('increase'),
   decrease('decrease'),
@@ -406,7 +351,7 @@ enum AdjustmentType {
   }
 }
 
-/// Why stock was adjusted manually. Persisted on adjustment movements.
+/// Why stock was adjusted manually.
 enum AdjustmentReason {
   openingStock('opening_stock', 'Opening stock'),
   physicalCount('physical_count', 'Physical count correction'),
@@ -430,7 +375,6 @@ enum AdjustmentReason {
     return null;
   }
 
-  /// Reasons offered for a given [type] in the adjustment form.
   static List<AdjustmentReason> forType(AdjustmentType type) => switch (type) {
     AdjustmentType.increase => <AdjustmentReason>[
       AdjustmentReason.openingStock,
@@ -452,24 +396,23 @@ enum AdjustmentReason {
   };
 }
 
-/// Pure adjustment math shared by the form preview and the repository:
-/// increase/decrease take a delta quantity; correction takes the
-/// counted on-hand quantity. Returns (delta, resulting) or null when
-/// the input is invalid (non-positive delta, negative count, or a
-/// decrease/correction that would drive stock below zero).
+/// Pure adjustment math shared by the form preview and repository.
 ({int delta, int resulting})? computeAdjustment({
   required int previousStock,
   required AdjustmentType type,
   required int entered,
 }) {
   if (previousStock < 0) return null;
+
   switch (type) {
     case AdjustmentType.increase:
       if (entered < 1) return null;
       return (delta: entered, resulting: previousStock + entered);
+
     case AdjustmentType.decrease:
       if (entered < 1 || entered > previousStock) return null;
       return (delta: -entered, resulting: previousStock - entered);
+
     case AdjustmentType.correction:
       if (entered < 0) return null;
       final int delta = entered - previousStock;
@@ -478,16 +421,14 @@ enum AdjustmentReason {
   }
 }
 
-/// One stock change caused by a sale — or a manual adjustment.
+/// One stock change caused by a sale, manual adjustment or purchase receipt.
 ///
-/// Document: `businesses/{businessId}/inventory_movements/{movementId}`
+/// Document:
+/// `businesses/{businessId}/inventory_movements/{movementId}`
 ///
-/// Movements are append-only audit records written in the same
-/// transaction as the sale (reason `sale`) or the stock adjustment
-/// (reason `adjustment`, with [adjustmentType]/[reasonCode]/
-/// [previousStock]/[notes]/[reference] populated and [saleId] null).
-/// Sale movements keep their original 9-key shape: adjustment-only
-/// keys are omitted entirely when null.
+/// Each movement is an append-only audit record written atomically with its
+/// corresponding stock change. Sale, adjustment and purchase-specific fields
+/// retain their separate document shapes.
 class InventoryMovement {
   const InventoryMovement({
     required this.id,
@@ -504,49 +445,35 @@ class InventoryMovement {
     this.reasonCode,
     this.notes,
     this.reference,
+    this.purchaseId,
   });
 
-  /// Reason recorded for sale-driven movements.
   static const String reasonSale = 'sale';
-
-  /// Reason recorded for manual stock adjustments.
   static const String reasonAdjustment = 'adjustment';
+  static const String reasonPurchaseReceived = 'purchase_received';
 
   final String id;
   final String businessId;
   final String productId;
   final String saleId;
-
-  /// Negative for sales (stock leaving the shelf).
   final int quantityDelta;
-
-  /// Stock on hand immediately after this movement.
   final int resultingStock;
-
   final String reason;
   final String createdBy;
   final DateTime? createdAt;
 
-  /// Stock before this movement (adjustments only; null for sales).
   final int? previousStock;
-
-  /// Manual adjustment kind (adjustments only; null for sales).
   final AdjustmentType? adjustmentType;
-
-  /// Why the adjustment happened (adjustments only; null for sales).
   final AdjustmentReason? reasonCode;
-
-  /// Free-text note (adjustments only, optional).
   final String? notes;
-
-  /// External reference, e.g. count sheet number (adjustments, optional).
   final String? reference;
 
-  /// Whether this movement was recorded by a manual adjustment.
-  bool get isAdjustment => reason == reasonAdjustment;
+  /// Purchase document that caused this stock movement.
+  final String? purchaseId;
 
-  /// Whether this movement was caused by a sale.
+  bool get isAdjustment => reason == reasonAdjustment;
   bool get isSale => reason == reasonSale;
+  bool get isPurchaseReceived => reason == reasonPurchaseReceived;
 
   factory InventoryMovement.fromDocument(
     DocumentSnapshot<Map<String, dynamic>> doc,
@@ -575,6 +502,7 @@ class InventoryMovement {
         reasonCode: AdjustmentReason.tryParse(map['reasonCode'] as String?),
         notes: trimmedOrNull(map['notes']),
         reference: trimmedOrNull(map['reference']),
+        purchaseId: trimmedOrNull(map['purchaseId']),
       );
 
   Map<String, dynamic> toMap() {
@@ -582,25 +510,35 @@ class InventoryMovement {
       'id': id,
       'businessId': businessId,
       'productId': productId,
-      'saleId': isAdjustment ? null : saleId,
+      'saleId': isAdjustment || isPurchaseReceived ? null : saleId,
       'quantityDelta': quantityDelta,
       'resultingStock': resultingStock,
       'reason': reason,
       'createdBy': createdBy,
       'createdAt': timestampFromFirestore(createdAt),
     };
-    if (isAdjustment) {
+
+    if (isAdjustment || isPurchaseReceived) {
       map['previousStock'] = previousStock;
+    }
+
+    if (isAdjustment) {
       map['adjustmentType'] = adjustmentType?.value;
       map['reasonCode'] = reasonCode?.value;
       map['notes'] = notes;
       map['reference'] = reference;
     }
+
+    if (isPurchaseReceived) {
+      map['purchaseId'] = purchaseId;
+    }
+
     return map;
   }
 
   @override
   String toString() =>
       'InventoryMovement($productId delta=$quantityDelta '
-      'resulting=$resultingStock sale=$saleId)';
+      'resulting=$resultingStock reason=$reason sale=$saleId '
+      'purchase=$purchaseId)';
 }

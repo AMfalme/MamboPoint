@@ -3,6 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/product.dart';
 import '../data/purchase_models.dart';
 
+import '../../../core/providers/firebase_providers.dart';
+import '../../../features/auth/providers/session_providers.dart';
+import '../data/purchase_repository.dart';
+
 // Placeholder suppliers - will be replaced by real Firestore reads when supplier collection is implemented
 final List<dynamic> _placeholderSuppliers = const <dynamic>[];
 
@@ -14,6 +18,18 @@ final Provider<List<dynamic>> suppliersProvider = Provider<List<dynamic>>((
   return _placeholderSuppliers;
 });
 
+
+
+// ---------------------------------------------------------------------------
+// Purchase history
+// ---------------------------------------------------------------------------
+
+final purchaseHistoryProvider = StreamProvider<List<Purchase>>((ref) {
+  final businessId = ref.watch(requireBusinessIdProvider);
+  final repository = ref.watch(purchaseRepositoryProvider);
+
+  return repository.watchPurchases(businessId);
+});
 // ---------------------------------------------------------------------------
 // Add Purchase form state
 // ---------------------------------------------------------------------------
@@ -128,8 +144,11 @@ class AddPurchaseNotifier extends Notifier<AddPurchaseState> {
   void addProduct(Product product, int quantity, double buyingPrice) {
     if (quantity < 1) return;
     if (buyingPrice < 0) return;
+    
     if (!product.isActive) return;
-
+        if (state.products.any((line) => line.product.id == product.id)) {
+      return;
+    }
     final line = PurchaseProductLine(
       product: product,
       quantity: quantity,
@@ -189,17 +208,15 @@ class AddPurchaseNotifier extends Notifier<AddPurchaseState> {
   }
 
   /// Validation: checks that the form is valid and ready to save.
-  bool get isValid {
-    // Supplier must be selected.
-    if (state.supplier == null) return false;
-
-    // At least one product must be added.
+ /// Validation: checks that the form is valid and ready to save.
+bool get isValid {
     if (state.products.isEmpty) return false;
 
-    // Each product line must have quantity > 0 and buying price >= 0.
     for (final line in state.products) {
       if (line.quantity < 1) return false;
-      if (line.buyingPrice < 0) return false;
+      if (!line.buyingPrice.isFinite || line.buyingPrice < 0) {
+        return false;
+      }
     }
 
     return true;

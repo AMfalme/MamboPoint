@@ -6,6 +6,7 @@ enum PurchasePaymentMethod {
   mpesa('mpesa', 'M-PESA');
 
   const PurchasePaymentMethod(this.value, this.label);
+
   final String value;
   final String label;
 }
@@ -54,16 +55,12 @@ class PurchaseLineItem {
       );
 }
 
-/// A draft or completed purchase.
+/// A draft or received purchase.
+///
 /// Document: `businesses/{businessId}/purchases/{purchaseId}`
 ///
-/// Invariants enforced by the form:
-/// * Supplier must be selected.
-/// * At least one product line must be added.
-/// * Quantity must be > 0 for every line.
-/// * Buying price must be >= 0 for every line.
-///
-/// A draft purchase must NOT affect inventory quantities.
+/// A draft purchase does NOT affect inventory quantities.
+/// Inventory is updated only when the purchase is received.
 class Purchase {
   const Purchase({
     required this.id,
@@ -80,6 +77,8 @@ class Purchase {
     this.paidBy,
     this.createdAt,
     this.updatedAt,
+    this.receivedAt,
+    this.receivedBy,
   });
 
   final String id;
@@ -90,18 +89,27 @@ class Purchase {
   final List<PurchaseLineItem> items;
   final double subtotal;
   final double grandTotal;
-  final String status; // draft, submitted
+
+  /// Purchase lifecycle: draft or received.
+  final String status;
+
   final String currency;
   final String? notes;
   final String? paidBy;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
+  /// Server timestamp recording when inventory was received.
+  final DateTime? receivedAt;
+
+  /// UID of the user who confirmed receipt of the purchase.
+  final String? receivedBy;
+
   factory Purchase.fromMap(String id, Map<String, dynamic> map) => Purchase(
     id: id,
     businessId: stringOrEmpty(map['businessId']),
     supplierName: stringOrEmpty(map['supplierName']),
-    supplierContact: stringOrEmpty(map['supplierContact']),
+    supplierContact: trimmedOrNull(map['supplierContact']),
     date:
         (map['date'] != null ? dateTimeFromFirestore(map['date']) : null) ??
         DateTime.now(),
@@ -121,6 +129,8 @@ class Purchase {
     paidBy: trimmedOrNull(map['paidBy']),
     createdAt: dateTimeFromFirestore(map['createdAt']),
     updatedAt: dateTimeFromFirestore(map['updatedAt']),
+    receivedAt: dateTimeFromFirestore(map['receivedAt']),
+    receivedBy: trimmedOrNull(map['receivedBy']),
   );
 
   Map<String, dynamic> toMap() {
@@ -139,6 +149,8 @@ class Purchase {
       if (paidBy != null) 'paidBy': paidBy,
       'createdAt': timestampFromFirestore(createdAt),
       'updatedAt': timestampFromFirestore(updatedAt),
+      'receivedAt': timestampFromFirestore(receivedAt),
+      'receivedBy': receivedBy,
     };
   }
 
@@ -157,6 +169,8 @@ class Purchase {
     String? paidBy,
     DateTime? createdAt,
     DateTime? updatedAt,
+    DateTime? receivedAt,
+    String? receivedBy,
   }) => Purchase(
     id: id ?? this.id,
     businessId: businessId ?? this.businessId,
@@ -172,6 +186,8 @@ class Purchase {
     paidBy: paidBy ?? this.paidBy,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    receivedAt: receivedAt ?? this.receivedAt,
+    receivedBy: receivedBy ?? this.receivedBy,
   );
 
   @override
@@ -185,7 +201,9 @@ class Purchase {
           items == other.items &&
           subtotal == other.subtotal &&
           grandTotal == other.grandTotal &&
-          status == other.status;
+          status == other.status &&
+          receivedAt == other.receivedAt &&
+          receivedBy == other.receivedBy;
 
   @override
   int get hashCode => Object.hash(
@@ -196,6 +214,9 @@ class Purchase {
     items,
     subtotal,
     grandTotal,
+    status,
+    receivedAt,
+    receivedBy,
   );
 
   String get formattedDate => '${date.day}/${date.month}/${date.year}';

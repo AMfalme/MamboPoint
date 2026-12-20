@@ -27,6 +27,14 @@ class FirestorePaths {
   static const String skuIndexCollection = 'skuIndex';
   static const String barcodeIndexCollection = 'barcodeIndex';
 
+
+  static const String purchasesCollection = 'purchases';
+
+  static String purchases(String businessId) =>
+      '${business(businessId)}/$purchasesCollection';
+
+
+
   /// Document id of the transactional SKU sequence counter.
   static const String skuCounterDoc = 'sku';
 
@@ -68,4 +76,5 @@ class FirestorePaths {
 
   static String barcodeIndex(String businessId) =>
       '${business(businessId)}/$barcodeIndexCollection';
+  
 }

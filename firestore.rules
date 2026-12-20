@@ -12,17 +12,11 @@ rules_version = '2';
 //   businesses/{businessId}/counters/{counterId}
 //   businesses/{businessId}/skuIndex/{skuKey}
 //   businesses/{businessId}/barcodeIndex/{barcodeKey}
+//   businesses/{businessId}/sales/{saleId}
+//   businesses/{businessId}/purchases/{purchaseId}
+//   businesses/{businessId}/inventory_movements/{movementId}
 //
 // Full schema + rationale: docs/FIRESTORE_DATA_MODEL.md
-//
-// Design notes:
-//  - The client never "declares" which business it may touch. The caller's
-//    role is resolved from trusted documents (members/{uid} then users/{uid})
-//    and compared against the businessId taken from the request path.
-//  - Every get() is guarded by exists() so a missing document can never
-//    throw and leak state.
-//  - Products and categories are soft-deleted only (isActive=false).
-//    Hard deletes are denied for every client role.
 // =====================================================================
 
 service cloud.firestore {
@@ -76,10 +70,6 @@ service cloud.firestore {
       return get(businessPath(businessId)).data;
     }
 
-    // An explicit ACTIVE members/{uid} document always wins (multi-business
-    // support). Otherwise a user's "primary" business in users/{uid} is
-    // used, provided the profile itself is active. Inactive memberships
-    // and inactive profiles grant nothing.
     function roleFor(businessId) {
       return memberExists(businessId)
         && memberData(businessId).isActive == true
@@ -99,17 +89,15 @@ service cloud.firestore {
       return isSignedIn() && roleFor(businessId) in allowed;
     }
 
-    // Spec section 23 permission matrix.
-    // Staff: view only for this phase (create/edit/deactivate are "Optional",
-    // we deliberately deny them until an explicit permission model is added).
     function canViewProducts(businessId) {
-      // Cashiers are sellers (canSell): checkout re-reads product docs
-      // inside its transaction, and Firestore requires read access to
-      // every document a transaction touches before commit. Without
-      // 'cashier' here a cashier's sale fails permission-denied at the
-      // product read even though selling itself is allowed. This
-      // grants no catalogue-write rights (see canManageProducts).
-      return hasRole(businessId, ['owner', 'admin', 'manager', 'staff', 'cashier']);
+      return hasRole(businessId, [
+        'owner',
+        'admin',
+        'manager',
+        'staff',
+        'cashier',
+        'inventory_manager'
+      ]);
     }
 
     function canManageProducts(businessId) {
@@ -128,45 +116,71 @@ service cloud.firestore {
       return hasRole(businessId, ['owner', 'admin']);
     }
 
-    // POS sellers: wider than product managers — cashiers may complete
-    // sales (and the decrease-only stock update that accompanies them)
-    // without gaining catalogue edit rights. Mirrored client-side by
-    // `sellerRoles` / `canSellProductsProvider`.
     function canSell(businessId) {
-      return hasRole(businessId, ['owner', 'admin', 'manager', 'cashier']);
+      return hasRole(businessId, [
+        'owner',
+        'admin',
+        'manager',
+        'cashier'
+      ]);
     }
 
-    // Manual stock corrections: inventory staff may adjust counts and
-    // record movements, but cashiers may not (they only sell) and
-    // staff remain read-only. Mirrored by canAdjustStockProvider.
     function canAdjustStock(businessId) {
-      return hasRole(businessId, ['owner', 'admin', 'manager', 'inventory_manager']);
+      return hasRole(businessId, [
+        'owner',
+        'admin',
+        'manager',
+        'inventory_manager'
+      ]);
     }
 
     // -----------------------------------------------------------------
     // Reusable value validators
     // -----------------------------------------------------------------
 
-    function isStr(v) { return v is string; }
-    function isNum(v) { return v is number; }
-    function isInt(v) { return v is int; }
-    function isBool(v) { return v is bool; }
-    function isTimestamp(v) { return v is timestamp; }
-    function isStrOrNull(v) { return v == null || v is string; }
+    function isStr(v) {
+      return v is string;
+    }
+
+    function isNum(v) {
+      return v is number;
+    }
+
+    function isInt(v) {
+      return v is int;
+    }
+
+    function isBool(v) {
+      return v is bool;
+    }
+
+    function isTimestamp(v) {
+      return v is timestamp;
+    }
+
+    function isStrOrNull(v) {
+      return v == null || v is string;
+    }
 
     function isValidName(v) {
-      return isStr(v) && v.size() >= 1 && v.size() <= 120 && v == v.trim();
+      return isStr(v)
+        && v.size() >= 1
+        && v.size() <= 120
+        && v == v.trim();
     }
 
     function isMoney(v) {
-      return isNum(v) && v >= 0 && v <= 1000000000;
+      return isNum(v)
+        && v >= 0
+        && v <= 1000000000;
     }
 
     function isQuantity(v) {
-      return isInt(v) && v >= 0 && v <= 1000000000;
+      return isInt(v)
+        && v >= 0
+        && v <= 1000000000;
     }
 
-    // Field may not be rewritten by this update.
     function unchanged(field) {
       return request.resource.data[field] == resource.data[field];
     }
@@ -177,22 +191,23 @@ service cloud.firestore {
 
     match /businesses/{businessId} {
 
-      // New businesses must carry the trading identity collected by the
-      // creation form. Updates tolerate legacy documents (no type/contact
-      // fields) via `isValidBusinessUpdate`, so existing tenants keep
-      // working without a data migration.
       function isValidBusiness(data) {
         return data.id == businessId
           && isValidName(data.name)
           && isValidName(data.businessType)
-          && isStr(data.contactEmail) && data.contactEmail.size() >= 1
+          && isStr(data.contactEmail)
+          && data.contactEmail.size() >= 1
           && data.contactEmail.size() <= 320
-          && isStr(data.contactPhone) && data.contactPhone.size() >= 1
+          && isStr(data.contactPhone)
+          && data.contactPhone.size() >= 1
           && data.contactPhone.size() <= 32
-          && isStr(data.address) && data.address.size() <= 500
-          && data.currency is string && data.currency.size() == 3
+          && isStr(data.address)
+          && data.address.size() <= 500
+          && data.currency is string
+          && data.currency.size() == 3
           && data.currency == data.currency.upper()
-          && data.ownerId is string && data.ownerId.size() >= 1
+          && data.ownerId is string
+          && data.ownerId.size() >= 1
           && data.isActive is bool
           && data.createdAt is timestamp
           && data.updatedAt is timestamp
@@ -205,14 +220,19 @@ service cloud.firestore {
           && (data.get('businessType', '') == ''
             || isValidName(data.businessType))
           && (data.get('contactEmail', '') == ''
-            || (isStr(data.contactEmail) && data.contactEmail.size() <= 320))
+            || (isStr(data.contactEmail)
+              && data.contactEmail.size() <= 320))
           && (data.get('contactPhone', '') == ''
-            || (isStr(data.contactPhone) && data.contactPhone.size() <= 32))
+            || (isStr(data.contactPhone)
+              && data.contactPhone.size() <= 32))
           && (data.get('address', '') == ''
-            || (isStr(data.address) && data.address.size() <= 500))
-          && data.currency is string && data.currency.size() == 3
+            || (isStr(data.address)
+              && data.address.size() <= 500))
+          && data.currency is string
+          && data.currency.size() == 3
           && data.currency == data.currency.upper()
-          && data.ownerId is string && data.ownerId.size() >= 1
+          && data.ownerId is string
+          && data.ownerId.size() >= 1
           && data.isActive is bool
           && data.createdAt is timestamp
           && data.updatedAt is timestamp
@@ -222,9 +242,6 @@ service cloud.firestore {
       allow read: if isMember(businessId)
         || (isSignedIn() && resource.data.ownerId == uid());
 
-      // Self-serve bootstrap: a signed-in user may register a business they
-      // own. This cannot hijack an existing tenant because ownerId is forced
-      // to equal the caller and the document id must be new.
       allow create: if isSignedIn()
         && request.resource.data.ownerId == uid()
         && request.resource.data.createdBy == uid()
@@ -253,10 +270,6 @@ service cloud.firestore {
           && roleFor(resource.data.businessId) in ['owner', 'admin'];
       }
 
-      // Account type is chosen once at registration and is immutable.
-      // Legacy profiles predate the field: they are inferred as business
-      // users (see AppUser.inferAccountType) and `isValidUserDoc` tolerates
-      // a missing accountType on UPDATE only — new documents must carry it.
       function isValidAccountType(data) {
         return data.accountType in ['customer', 'business_owner'];
       }
@@ -269,7 +282,13 @@ service cloud.firestore {
           && data.displayName.size() <= 120
           && isStr(data.businessId)
           && data.businessId.size() <= 128
-          && data.role in ['owner', 'admin', 'manager', 'staff', 'customer']
+          && data.role in [
+            'owner',
+            'admin',
+            'manager',
+            'staff',
+            'customer'
+          ]
           && isBool(data.isActive)
           && isTimestamp(data.createdAt)
           && isTimestamp(data.updatedAt);
@@ -279,15 +298,20 @@ service cloud.firestore {
         return isValidUserDoc(data)
           && isValidAccountType(data)
           && data.keys().hasOnly([
-            'uid', 'accountType', 'businessId', 'role', 'email',
-            'displayName', 'isActive', 'createdAt', 'updatedAt',
-            'lastLoginAt', 'permissions',
+            'uid',
+            'accountType',
+            'businessId',
+            'role',
+            'email',
+            'displayName',
+            'isActive',
+            'createdAt',
+            'updatedAt',
+            'lastLoginAt',
+            'permissions',
           ]);
       }
 
-      // Customer registration: self-created shopper profile with no
-      // business. `role: customer` + empty businessId can never be used
-      // to enter a tenant (roleFor requires a matching businessId).
       function isCustomerRegistration() {
         return uid() == userId
           && request.resource.data.accountType == 'customer'
@@ -295,10 +319,6 @@ service cloud.firestore {
           && request.resource.data.businessId == '';
       }
 
-      // Business-owner registration (before any business exists): the
-      // profile starts with the least-privileged staff placeholder and
-      // no business. The real owner role arrives only via the verified
-      // link step below.
       function isBusinessOwnerRegistration() {
         return uid() == userId
           && request.resource.data.accountType == 'business_owner'
@@ -306,8 +326,6 @@ service cloud.firestore {
           && request.resource.data.businessId == '';
       }
 
-      // First login for the business owner: the user document may only be
-      // created with role=owner for a business whose ownerId is the caller.
       function isSelfBootstrap() {
         return uid() == userId
           && request.resource.data.role == 'owner'
@@ -324,9 +342,6 @@ service cloud.firestore {
           && roleFor(request.resource.data.businessId) in ['owner', 'admin'];
       }
 
-      // A user may never change their account type or creation stamp, and
-      // may not move their primary business except through the verified
-      // owner-link step (isOwnerLink).
       function selfEditableFieldsOnly() {
         return unchanged('role')
           && unchanged('businessId')
@@ -334,10 +349,6 @@ service cloud.firestore {
           && unchanged('accountType');
       }
 
-      // Business-creation step 3: a business owner links the business
-      // they just created as their primary. The target business must
-      // exist with ownerId == caller, and the profile must already be a
-      // business-owner account. Account type itself never changes here.
       function isOwnerLink() {
         return uid() == userId
           && request.resource.data.accountType == 'business_owner'
@@ -350,24 +361,29 @@ service cloud.firestore {
           && businessData(request.resource.data.businessId).ownerId == uid();
       }
 
-      allow read: if isSignedIn() && (uid() == userId || ownsTargetBusiness());
+      allow read: if isSignedIn()
+        && (uid() == userId || ownsTargetBusiness());
 
       allow create: if isSignedIn()
         && isValidUserDocForCreate(request.resource.data)
-        && (isCustomerRegistration()
+        && (
+          isCustomerRegistration()
           || isBusinessOwnerRegistration()
           || isSelfBootstrap()
-          || isOwnerAdminProvisioning());
+          || isOwnerAdminProvisioning()
+        );
 
       allow update: if isSignedIn()
         && isValidUserDoc(request.resource.data)
         && (
           (uid() == userId && selfEditableFieldsOnly())
           || (uid() == userId && isOwnerLink())
-          || (isMember(request.resource.data.businessId)
-              && roleFor(request.resource.data.businessId) in ['owner', 'admin']
-              && request.resource.data.businessId == resource.data.businessId
-              && unchanged('accountType'))
+          || (
+            isMember(request.resource.data.businessId)
+            && roleFor(request.resource.data.businessId) in ['owner', 'admin']
+            && request.resource.data.businessId == resource.data.businessId
+            && unchanged('accountType')
+          )
         );
 
       allow delete: if false;
@@ -381,22 +397,31 @@ service cloud.firestore {
 
       function isValidMemberDoc() {
         return request.resource.data.uid == memberId
-          && request.resource.data.role in ['owner', 'admin', 'manager', 'cashier', 'inventory_manager', 'staff']
+          && request.resource.data.role in [
+            'owner',
+            'admin',
+            'manager',
+            'cashier',
+            'inventory_manager',
+            'staff'
+          ]
           && isBool(request.resource.data.isActive)
           && isTimestamp(request.resource.data.createdAt)
           && isTimestamp(request.resource.data.updatedAt)
-          && (request.resource.data.get('inviteId', null) == null
-                || isStr(request.resource.data.inviteId))
+          && (
+            request.resource.data.get('inviteId', null) == null
+            || isStr(request.resource.data.inviteId)
+          )
           && request.resource.data.keys().hasOnly([
-            'uid', 'role', 'isActive', 'createdAt', 'updatedAt', 'inviteId',
+            'uid',
+            'role',
+            'isActive',
+            'createdAt',
+            'updatedAt',
+            'inviteId',
           ]);
       }
 
-      // Business-creation step 2 (owner bootstrap): the verified owner
-      // of a just-created business may create their own founding
-      // membership with role=owner. This resolves the chicken-and-egg
-      // of `canManageBusiness` without letting anyone self-join a
-      // business they do not own — `ownerId` is forced to the caller.
       function isOwnerBootstrap() {
         return uid() == memberId
           && request.resource.data.role == 'owner'
@@ -404,12 +429,6 @@ service cloud.firestore {
           && businessData(businessId).ownerId == uid();
       }
 
-      // Initial owner bootstrap read: before the founding membership
-      // exists, the creator is not yet a member, so `isMember` cannot
-      // authorize the existence check in `_ensureOwnerMembership`.
-      // Allow only the caller to read *their own* membership document,
-      // and only when the just-created business's ownerId is the caller.
-      // Listing other members' documents still requires membership.
       function canReadOwnBootstrapMembership() {
         return isSignedIn()
           && uid() == memberId
@@ -417,72 +436,77 @@ service cloud.firestore {
           && businessData(businessId).ownerId == uid();
       }
 
-      allow read: if isMember(businessId)
-        || canReadOwnBootstrapMembership();
-
-      // The business owner's own membership anchors tenant recovery:
-      // it can never be demoted, deactivated or deleted while it is
-      // the bootstrapped owner (businesses/{id}.ownerId). Rules cannot
-      // count members, so the general multi-owner last-owner check is
-      // enforced by MemberRepository + the provisioning callable.
       function isBusinessOwnerMembership() {
         return businessExists(businessId)
           && businessData(businessId).ownerId == memberId;
       }
 
       function keepsOwnerAccess(data) {
-        return data.role == 'owner' && data.isActive == true;
+        return data.role == 'owner'
+          && data.isActive == true;
       }
 
-      // Invitation acceptance: caller creates their OWN membership in
-      // the same transaction that flips a pending, unexpired invitation
-      // addressed to their verified email to 'accepted'. The member
-      // write is paired via the invitation's own after-state:
-      // exactly one accepted invitation for this uid+email in this
-      // business must exist post-transaction (checked by re-reading
-      // the invitation through the inviteId stored on the membership).
-      // Role comes from the invitation, never from the request alone.
       function isInvitationAcceptance() {
         let invitePath = /databases/$(database)/documents/businesses/$(businessId)/invitations/$(request.resource.data.inviteId);
+
         return request.resource.data.uid == uid()
-          && request.resource.data.role ==
-               getAfter(invitePath).data.role
-          && getAfter(invitePath).data.inviteeEmail ==
-               request.auth.token.email.toLowerCase()
+          && request.resource.data.role == getAfter(invitePath).data.role
+          && getAfter(invitePath).data.inviteeEmail
+            == request.auth.token.email.toLowerCase()
           && getAfter(invitePath).data.status == 'accepted'
           && getAfter(invitePath).data.acceptedByUid == uid()
           && getAfter(invitePath).data.businessId == businessId;
       }
 
+      allow read: if isMember(businessId)
+        || canReadOwnBootstrapMembership();
+
       allow create: if isValidMemberDoc()
         && (
-          // Manager-created membership (no invitation link smuggling;
-          // privileged roles need the business owner / owner role).
-          ((canManageBusiness(businessId) || isOwnerBootstrap())
+          (
+            (canManageBusiness(businessId) || isOwnerBootstrap())
             && request.resource.data.get('inviteId', null) == null
-            && (request.resource.data.role in ['manager', 'cashier', 'inventory_manager', 'staff']
-                || isOwnerBootstrap()
-                || (businessExists(businessId)
-                    && businessData(businessId).ownerId == uid())
-                || roleFor(businessId) == 'owner'))
-          // Invitation acceptance (own membership only, role pinned
-          // to the invitation, never privileged).
-          || (isInvitationAcceptance()
-              && request.resource.data.role in ['manager', 'cashier', 'inventory_manager', 'staff'])
+            && (
+              request.resource.data.role in [
+                'manager',
+                'cashier',
+                'inventory_manager',
+                'staff'
+              ]
+              || isOwnerBootstrap()
+              || (
+                businessExists(businessId)
+                && businessData(businessId).ownerId == uid()
+              )
+              || roleFor(businessId) == 'owner'
+            )
+          )
+          || (
+            isInvitationAcceptance()
+            && request.resource.data.role in [
+              'manager',
+              'cashier',
+              'inventory_manager',
+              'staff'
+            ]
+          )
         );
 
       allow update: if canManageBusiness(businessId)
         && isValidMemberDoc()
         && unchanged('createdAt')
         && unchanged('inviteId')
-        // No self-escalation/self-deactivation: editing your OWN
-        // membership may not change your role or active flag.
-        && (uid() != memberId
-            || (request.resource.data.role == resource.data.role
-                && request.resource.data.isActive == resource.data.isActive))
-        // The bootstrapped owner's membership always keeps access.
-        && (!isBusinessOwnerMembership()
-            || keepsOwnerAccess(request.resource.data));
+        && (
+          uid() != memberId
+          || (
+            request.resource.data.role == resource.data.role
+            && request.resource.data.isActive == resource.data.isActive
+          )
+        )
+        && (
+          !isBusinessOwnerMembership()
+          || keepsOwnerAccess(request.resource.data)
+        );
 
       allow delete: if canManageBusiness(businessId)
         && !isBusinessOwnerMembership();
@@ -490,12 +514,6 @@ service cloud.firestore {
 
     // -----------------------------------------------------------------
     // businesses/{businessId}/invitations/{invitationId}
-    //
-    // Spark-safe employee onboarding (no Cloud Functions): owner/admin
-    // creates a pending invitation (email + non-privileged role);
-    // invitee signs in with that verified email and accepts in a
-    // transaction that also creates their membership. Single-use,
-    // expiring, never privileged.
     // -----------------------------------------------------------------
 
     match /businesses/{businessId}/invitations/{invitationId} {
@@ -508,14 +526,27 @@ service cloud.firestore {
           && data.inviteeEmail.size() <= 320
           && data.inviteeEmail == data.inviteeEmail.lower()
           && data.inviteeEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
-          && data.role in ['manager', 'cashier', 'inventory_manager', 'staff']
+          && data.role in [
+            'manager',
+            'cashier',
+            'inventory_manager',
+            'staff'
+          ]
           && isTimestamp(data.createdAt)
           && isTimestamp(data.updatedAt)
           && isTimestamp(data.expiresAt)
           && isStr(data.invitedBy)
           && data.keys().hasOnly([
-            'id', 'businessId', 'inviteeEmail', 'displayName', 'role',
-            'status', 'invitedBy', 'createdAt', 'updatedAt', 'expiresAt',
+            'id',
+            'businessId',
+            'inviteeEmail',
+            'displayName',
+            'role',
+            'status',
+            'invitedBy',
+            'createdAt',
+            'updatedAt',
+            'expiresAt',
             'acceptedByUid',
           ]);
       }
@@ -524,29 +555,33 @@ service cloud.firestore {
         return isValidInviteBase(data)
           && data.status == 'pending'
           && data.acceptedByUid == null
-          && (data.displayName == null
-              || (isStr(data.displayName) && data.displayName.size() <= 120))
+          && (
+            data.displayName == null
+            || (
+              isStr(data.displayName)
+              && data.displayName.size() <= 120
+            )
+          )
           && data.invitedBy == uid()
           && exists(/databases/$(database)/documents/businesses/$(businessId))
           && request.time < data.expiresAt;
       }
 
-      // Members read all invitations (management UI); the invitee
-      // reads invitations addressed to their verified email. Invitee
-      // lists must constrain inviteeEmail to their own address.
       allow read: if isMember(businessId)
-        || (isSignedIn()
-            && request.auth.token.email != null
-            && resource.data.inviteeEmail
-                 == request.auth.token.email.toLowerCase());
+        || (
+          isSignedIn()
+          && request.auth.token.email != null
+          && resource.data.inviteeEmail
+            == request.auth.token.email.toLowerCase()
+        );
 
       allow create: if canManageBusiness(businessId)
         && isPendingInviteCreate(request.resource.data);
 
       allow update: if isValidInviteBase(request.resource.data)
         && (
-          // Revoke by a manager: pending -> revoked only.
-          (canManageBusiness(businessId)
+          (
+            canManageBusiness(businessId)
             && resource.data.status == 'pending'
             && request.resource.data.status == 'revoked'
             && unchanged('inviteeEmail')
@@ -555,15 +590,14 @@ service cloud.firestore {
             && unchanged('invitedBy')
             && unchanged('createdAt')
             && unchanged('expiresAt')
-            && request.resource.data.acceptedByUid == null)
-          // Accept by the invitee: pending -> accepted only, paired
-          // with membership creation (members match validates via
-          // getAfter).
-          || (isSignedIn()
+            && request.resource.data.acceptedByUid == null
+          )
+          || (
+            isSignedIn()
             && resource.data.status == 'pending'
             && request.time < resource.data.expiresAt
             && resource.data.inviteeEmail
-                 == request.auth.token.email.toLowerCase()
+              == request.auth.token.email.toLowerCase()
             && request.resource.data.status == 'accepted'
             && request.resource.data.acceptedByUid == uid()
             && unchanged('inviteeEmail')
@@ -572,64 +606,63 @@ service cloud.firestore {
             && unchanged('invitedBy')
             && unchanged('createdAt')
             && unchanged('expiresAt')
-            && unchanged('displayName'))
+            && unchanged('displayName')
+          )
         );
 
       allow delete: if false;
     }
 
     // -----------------------------------------------------------------
-    // Reserved business collections (sales / customers / movements /
-    // settings). Paths exist in the multi-tenant layout, but the
-    // features land later: members may read, writes stay denied until
-    // each module ships its own validated rules. Nothing is weakened —
-    // these replace the previous implicit default-deny only for reads
-    // by verified members of the same business.
+    // businesses/{businessId}/sales/{saleId}
     // -----------------------------------------------------------------
 
     match /businesses/{businessId}/sales/{saleId} {
 
-      // A completed POS sale. The client transaction re-prices every
-      // line from the product documents; the rules pin the document
-      // shape, the seller, and the tenant, and forbid later edits.
       function isValidSaleItem(item) {
         return item is map
-          && isStr(item.productId) && item.productId.size() >= 1
+          && isStr(item.productId)
+          && item.productId.size() >= 1
           && item.productId.size() <= 128
           && isValidName(item.productName)
-          && isStr(item.sku) && item.sku.size() >= 1 && item.sku.size() <= 64
-          && isStr(item.unit) && item.unit.size() >= 1 && item.unit.size() <= 32
+          && isStr(item.sku)
+          && item.sku.size() >= 1
+          && item.sku.size() <= 64
+          && isStr(item.unit)
+          && item.unit.size() >= 1
+          && item.unit.size() <= 32
           && isMoney(item.unitPrice)
-          && isInt(item.quantity) && item.quantity >= 1
+          && isInt(item.quantity)
+          && item.quantity >= 1
           && item.quantity <= 1000000000
           && isMoney(item.lineTotal);
       }
 
-      // Payment facts captured at the till. Cash is completed on the
-      // spot (received >= due, change derived); M-PESA is only
-      // *recorded* against the customer's confirmation code (manual
-      // reference, never verified client-side), so its received amount
-      // equals the amount due and a normalized code is required.
       function isValidPayment(data) {
         return data.paymentMethod in ['mpesa', 'cash']
-          && isMoney(data.amountDue) && data.amountDue > 0
+          && isMoney(data.amountDue)
+          && data.amountDue > 0
           && isMoney(data.amountReceived)
           && isMoney(data.changeGiven)
           && data.paymentStatus in ['recorded', 'completed']
           && (
-            (data.paymentMethod == 'cash'
+            (
+              data.paymentMethod == 'cash'
               && data.paymentStatus == 'completed'
               && data.mpesaTransactionCode == null
               && data.amountReceived >= data.amountDue
               && data.changeGiven >= 0
-              && data.changeGiven <= 1000000000)
-            || (data.paymentMethod == 'mpesa'
+              && data.changeGiven <= 1000000000
+            )
+            || (
+              data.paymentMethod == 'mpesa'
               && data.paymentStatus == 'recorded'
               && isStr(data.mpesaTransactionCode)
               && data.mpesaTransactionCode.size() >= 5
               && data.mpesaTransactionCode.size() <= 32
               && data.amountReceived == data.amountDue
-              && data.changeGiven == 0)
+              && data.changeGiven == 0
+            )
           );
       }
 
@@ -640,21 +673,36 @@ service cloud.firestore {
           && data.items.size() >= 1
           && data.items.size() <= 500
           && isMoney(data.total)
-          && isInt(data.itemCount) && data.itemCount >= 1
+          && isInt(data.itemCount)
+          && data.itemCount >= 1
           && data.itemCount <= 500
-          && isInt(data.totalQuantity) && data.totalQuantity >= 1
+          && isInt(data.totalQuantity)
+          && data.totalQuantity >= 1
           && data.soldBy == uid()
           && isValidPayment(data)
-          && isStr(data.currency) && data.currency.size() == 3
+          && isStr(data.currency)
+          && data.currency.size() == 3
           && data.currency == data.currency.upper()
           && isTimestamp(data.createdAt)
           && isTimestamp(data.updatedAt)
           && data.createdBy == uid()
           && data.keys().hasOnly([
-            'id', 'businessId', 'items', 'total', 'itemCount',
-            'totalQuantity', 'soldBy', 'paymentMethod', 'amountDue',
-            'amountReceived', 'changeGiven', 'mpesaTransactionCode',
-            'paymentStatus', 'currency', 'createdAt', 'updatedAt',
+            'id',
+            'businessId',
+            'items',
+            'total',
+            'itemCount',
+            'totalQuantity',
+            'soldBy',
+            'paymentMethod',
+            'amountDue',
+            'amountReceived',
+            'changeGiven',
+            'mpesaTransactionCode',
+            'paymentStatus',
+            'currency',
+            'createdAt',
+            'updatedAt',
             'createdBy',
           ]);
       }
@@ -663,31 +711,147 @@ service cloud.firestore {
 
       allow create: if canSell(businessId)
         && isValidSale(request.resource.data)
-        && request.resource.data.items.size() == request.resource.data.itemCount;
+        && request.resource.data.items.size()
+          == request.resource.data.itemCount;
 
-      // Sales are immutable history once written.
       allow update, delete: if false;
     }
+
+    // -----------------------------------------------------------------
+    // businesses/{businessId}/purchases/{purchaseId}
+    // -----------------------------------------------------------------
+
+    match /businesses/{businessId}/purchases/{purchaseId} {
+
+      function canCreatePurchase() {
+        return hasRole(businessId, [
+          'owner',
+          'admin',
+          'manager',
+          'inventory_manager'
+        ]);
+      }
+
+      function canReceivePurchase() {
+        return canAdjustStock(businessId);
+      }
+
+      function isValidPurchase(data) {
+        return data.id == purchaseId
+          && data.businessId == businessId
+          && isStr(data.supplierName)
+          && data.supplierName.size() <= 120
+          && isStrOrNull(data.supplierContact)
+          && isTimestamp(data.date)
+          && data.items is list
+          && data.items.size() >= 1
+          && data.items.size() <= 19
+          && isMoney(data.subtotal)
+          && isMoney(data.grandTotal)
+          && data.subtotal == data.grandTotal
+          && data.status == 'draft'
+          && data.get('receivedAt', null) == null
+          && data.get('receivedBy', null) == null
+          && isStr(data.currency)
+          && data.currency.size() == 3
+          && data.currency == data.currency.upper()
+          && isTimestamp(data.createdAt)
+          && isTimestamp(data.updatedAt)
+          && data.createdAt == request.time
+          && data.updatedAt == request.time
+          && data.keys().hasAll([
+            'id',
+            'businessId',
+            'supplierName',
+            'supplierContact',
+            'date',
+            'items',
+            'subtotal',
+            'grandTotal',
+            'status',
+            'currency',
+            'receivedAt',
+            'receivedBy',
+            'createdAt',
+            'updatedAt',
+          ])
+          && data.keys().hasOnly([
+            'id',
+            'businessId',
+            'supplierName',
+            'supplierContact',
+            'date',
+            'items',
+            'subtotal',
+            'grandTotal',
+            'status',
+            'currency',
+            'notes',
+            'paidBy',
+            'receivedAt',
+            'receivedBy',
+            'createdAt',
+            'updatedAt',
+          ]);
+      }
+
+      function isValidPurchaseReceipt() {
+        return canReceivePurchase()
+          && resource.data.status == 'draft'
+          && request.resource.data.status == 'received'
+          && request.resource.data.receivedBy == uid()
+          && isTimestamp(request.resource.data.receivedAt)
+          && request.resource.data.receivedAt == request.time
+          && isTimestamp(request.resource.data.updatedAt)
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly([
+              'status',
+              'receivedAt',
+              'receivedBy',
+              'updatedAt'
+            ])
+          && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasAll([
+              'status',
+              'receivedAt',
+              'receivedBy',
+              'updatedAt'
+            ]);
+      }
+
+      allow read: if isMember(businessId);
+
+      allow create: if canCreatePurchase()
+        && isValidPurchase(request.resource.data);
+
+      allow update: if isValidPurchaseReceipt();
+
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------------
+    // businesses/{businessId}/customers/{customerId}
+    // -----------------------------------------------------------------
 
     match /businesses/{businessId}/customers/{customerId} {
       allow read: if isMember(businessId);
       allow create, update, delete: if false;
     }
 
+    // -----------------------------------------------------------------
+    // businesses/{businessId}/inventory_movements/{movementId}
+    // -----------------------------------------------------------------
+
     match /businesses/{businessId}/inventory_movements/{movementId} {
 
-      // Sale movements (checkout) and manual adjustment movements
-      // share this collection with disjoint shapes. Sale: negative
-      // delta, saleId required, exactly the original 9 keys.
-      // Adjustment: delta sign matches the type, previousStock +
-      // resultingStock == previousStock + delta, saleId null, and the
-      // product's post-transaction stock must equal resultingStock
-      // (getAfter pins stock<->movement consistency; no cycles - the
-      // product rule only reads this movement's identity fields).
       function isValidMovement(data) {
         return data.id == movementId
           && data.businessId == businessId
-          && isStr(data.productId) && data.productId.size() >= 1
+          && isStr(data.productId)
+          && data.productId.size() >= 1
           && data.productId.size() <= 128
           && isInt(data.quantityDelta)
           && data.quantityDelta >= -1000000000
@@ -698,51 +862,148 @@ service cloud.firestore {
           && data.createdBy == uid()
           && isTimestamp(data.createdAt)
           && (
-            (data.reason == 'sale'
-              && isStr(data.saleId) && data.saleId.size() >= 1
+            // Sale movement.
+            (
+              data.reason == 'sale'
+              && isStr(data.saleId)
+              && data.saleId.size() >= 1
               && data.saleId.size() <= 128
               && data.quantityDelta < 0
               && data.keys().hasOnly([
-                'id', 'businessId', 'productId', 'saleId', 'quantityDelta',
-                'resultingStock', 'reason', 'createdBy', 'createdAt',
-              ]))
-            || (data.reason == 'adjustment'
+                'id',
+                'businessId',
+                'productId',
+                'saleId',
+                'quantityDelta',
+                'resultingStock',
+                'reason',
+                'createdBy',
+                'createdAt',
+              ])
+            )
+
+            // Manual stock adjustment.
+            || (
+              data.reason == 'adjustment'
               && data.saleId == null
-              && data.adjustmentType in ['increase', 'decrease', 'correction']
-              && data.reasonCode in ['opening_stock', 'physical_count', 'damaged', 'lost', 'internal_use', 'replacement', 'other']
-              && isInt(data.previousStock) && data.previousStock >= 0
-              && data.resultingStock == data.previousStock + data.quantityDelta
-              && (data.adjustmentType == 'increase'
-                    ? data.quantityDelta > 0
-                    : data.adjustmentType == 'decrease'
-                      ? data.quantityDelta < 0
-                      : data.quantityDelta != 0)
-              && (data.notes == null
-                    || (isStr(data.notes) && data.notes.size() <= 500))
-              && (data.reference == null
-                    || (isStr(data.reference) && data.reference.size() <= 64))
-              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/products/$(data.productId)).data.stockQuantity == data.resultingStock
+              && data.adjustmentType in [
+                'increase',
+                'decrease',
+                'correction'
+              ]
+              && data.reasonCode in [
+                'opening_stock',
+                'physical_count',
+                'damaged',
+                'lost',
+                'internal_use',
+                'replacement',
+                'other'
+              ]
+              && isInt(data.previousStock)
+              && data.previousStock >= 0
+              && data.resultingStock
+                == data.previousStock + data.quantityDelta
+              && (
+                data.adjustmentType == 'increase'
+                  ? data.quantityDelta > 0
+                  : data.adjustmentType == 'decrease'
+                    ? data.quantityDelta < 0
+                    : data.quantityDelta != 0
+              )
+              && (
+                data.notes == null
+                || (isStr(data.notes) && data.notes.size() <= 500)
+              )
+              && (
+                data.reference == null
+                || (isStr(data.reference) && data.reference.size() <= 64)
+              )
+              && getAfter(
+                /databases/$(database)/documents/businesses/$(businessId)/products/$(data.productId)
+              ).data.stockQuantity == data.resultingStock
               && data.keys().hasOnly([
-                'id', 'businessId', 'productId', 'saleId', 'quantityDelta',
-                'resultingStock', 'reason', 'createdBy', 'createdAt',
-                'previousStock', 'adjustmentType', 'reasonCode', 'notes',
+                'id',
+                'businessId',
+                'productId',
+                'saleId',
+                'quantityDelta',
+                'resultingStock',
+                'reason',
+                'createdBy',
+                'createdAt',
+                'previousStock',
+                'adjustmentType',
+                'reasonCode',
+                'notes',
                 'reference',
-              ]))
+              ])
+            )
+
+            // Purchase receipt movement.
+            //
+            // The matching product update validates this movement's
+            // productId, stock result, quantity and previous stock.
+            // The purchase path is shared across receipt movements,
+            // keeping transaction rule-access calls bounded.
+            || (
+              data.reason == 'purchase_received'
+              && data.saleId == null
+              && isStr(data.purchaseId)
+              && data.purchaseId.size() >= 1
+              && data.purchaseId.size() <= 128
+              && isInt(data.previousStock)
+              && data.previousStock >= 0
+              && data.quantityDelta > 0
+              && data.resultingStock
+                == data.previousStock + data.quantityDelta
+              && getAfter(
+                /databases/$(database)/documents/businesses/$(businessId)/purchases/$(data.purchaseId)
+              ).data.status == 'received'
+              && getAfter(
+                /databases/$(database)/documents/businesses/$(businessId)/purchases/$(data.purchaseId)
+              ).data.receivedBy == uid()
+              && data.keys().hasOnly([
+                'id',
+                'businessId',
+                'productId',
+                'saleId',
+                'quantityDelta',
+                'resultingStock',
+                'reason',
+                'createdBy',
+                'createdAt',
+                'previousStock',
+                'purchaseId'
+              ])
+            )
           );
       }
 
       allow read: if isMember(businessId);
 
-      allow create: if (canSell(businessId)
-            && request.resource.data.reason == 'sale'
-            && isValidMovement(request.resource.data))
-          || (canAdjustStock(businessId)
-            && request.resource.data.reason == 'adjustment'
-            && isValidMovement(request.resource.data));
+      allow create: if (
+          canSell(businessId)
+          && request.resource.data.reason == 'sale'
+          && isValidMovement(request.resource.data)
+        )
+        || (
+          canAdjustStock(businessId)
+          && request.resource.data.reason == 'adjustment'
+          && isValidMovement(request.resource.data)
+        )
+        || (
+          canAdjustStock(businessId)
+          && request.resource.data.reason == 'purchase_received'
+          && isValidMovement(request.resource.data)
+        );
 
-      // Movements are append-only audit records.
       allow update, delete: if false;
     }
+
+    // -----------------------------------------------------------------
+    // businesses/{businessId}/settings/{settingId}
+    // -----------------------------------------------------------------
 
     match /businesses/{businessId}/settings/{settingId} {
       allow read: if isMember(businessId);
@@ -750,18 +1011,24 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------
-    // Nullable value validators (defined here so they can reuse isStrOrNull)
+    // Nullable value validators
     // -----------------------------------------------------------------
 
     function isTextOrNull(v, maxLen) {
-      return isStrOrNull(v) && (v == null || v.size() <= maxLen);
+      return isStrOrNull(v)
+        && (v == null || v.size() <= maxLen);
     }
 
-    // Optional short code (barcode, ids, names) that must be trimmed and
-    // non-empty when present.
     function isOptionalCode(v, maxLen) {
       return isStrOrNull(v)
-        && (v == null || (v.size() >= 1 && v.size() <= maxLen && v == v.trim()));
+        && (
+          v == null
+          || (
+            v.size() >= 1
+            && v.size() <= maxLen
+            && v == v.trim()
+          )
+        );
     }
 
     // -----------------------------------------------------------------
@@ -774,7 +1041,8 @@ service cloud.firestore {
         return request.resource.data.id == categoryId
           && isValidName(request.resource.data.name)
           && isStr(request.resource.data.nameLower)
-          && request.resource.data.nameLower == request.resource.data.name.lower()
+          && request.resource.data.nameLower
+            == request.resource.data.name.lower()
           && isTextOrNull(request.resource.data.description, 1000)
           && isBool(request.resource.data.isActive)
           && isTimestamp(request.resource.data.createdAt)
@@ -783,10 +1051,6 @@ service cloud.firestore {
           && isStr(request.resource.data.updatedBy);
       }
 
-      // Members may read every category. Unauthenticated storefront
-      // visitors may list/read only ACTIVE categories — this is what the
-      // public Shop (the landing page at `/`) needs for its filters.
-      // List queries must constrain `isActive == true` to satisfy this.
       allow read: if isMember(businessId)
         || resource.data.isActive == true;
 
@@ -813,10 +1077,12 @@ service cloud.firestore {
       function isValidProduct() {
         return request.resource.data.id == productId
           && request.resource.data.businessId == businessId
-          && request.resource.data.ownerId == businessData(businessId).ownerId
+          && request.resource.data.ownerId
+            == businessData(businessId).ownerId
           && isValidName(request.resource.data.name)
           && isStr(request.resource.data.nameLower)
-          && request.resource.data.nameLower == request.resource.data.name.lower()
+          && request.resource.data.nameLower
+            == request.resource.data.name.lower()
           && request.resource.data.nameTokens is list
           && request.resource.data.nameTokens.size() <= 24
           && isStr(request.resource.data.sku)
@@ -824,7 +1090,8 @@ service cloud.firestore {
           && request.resource.data.sku.size() <= 64
           && request.resource.data.sku == request.resource.data.sku.trim()
           && isStr(request.resource.data.skuLower)
-          && request.resource.data.skuLower == request.resource.data.sku.lower()
+          && request.resource.data.skuLower
+            == request.resource.data.sku.lower()
           && isOptionalCode(request.resource.data.barcode, 64)
           && isOptionalCode(request.resource.data.categoryId, 128)
           && isOptionalCode(request.resource.data.categoryName, 120)
@@ -832,10 +1099,14 @@ service cloud.firestore {
           && isTextOrNull(request.resource.data.imageUrl, 2048)
           && isTextOrNull(request.resource.data.imagePublicId, 256)
           && isTextOrNull(request.resource.data.imageFormat, 16)
-          && (request.resource.data.imageWidth == null ||
-              request.resource.data.imageWidth is int)
-          && (request.resource.data.imageHeight == null ||
-              request.resource.data.imageHeight is int)
+          && (
+            request.resource.data.imageWidth == null
+            || request.resource.data.imageWidth is int
+          )
+          && (
+            request.resource.data.imageHeight == null
+            || request.resource.data.imageHeight is int
+          )
           && isTextOrNull(request.resource.data.imageResourceType, 16)
           && isStr(request.resource.data.unit)
           && request.resource.data.unit.size() >= 1
@@ -843,8 +1114,14 @@ service cloud.firestore {
           && isMoney(request.resource.data.purchasePrice)
           && isMoney(request.resource.data.sellingPrice)
           && isQuantity(request.resource.data.stockQuantity)
-          && (request.resource.data.get('stockAdjustmentId', null) == null
-                || isStr(request.resource.data.stockAdjustmentId))
+          && (
+            request.resource.data.get('stockAdjustmentId', null) == null
+            || isStr(request.resource.data.stockAdjustmentId)
+          )
+          && (
+            request.resource.data.get('stockMovementId', null) == null
+            || isStr(request.resource.data.stockMovementId)
+          )
           && isQuantity(request.resource.data.lowStockThreshold)
           && isBool(request.resource.data.isActive)
           && isBool(request.resource.data.isPublic)
@@ -854,35 +1131,18 @@ service cloud.firestore {
           && isStr(request.resource.data.updatedBy);
       }
 
-      // Every business member (including staff) may list and read products.
-      //
-      // Public storefront (collection-group): anyone may list/read only
-      // products that are ACTIVE *and* explicitly marked public
-      // (`isPublic == true`). Queries must constrain both fields
-      // server-side. Note collection-group reads evaluate this rule per
-      // document, so the public branch only ever matches documents that
-      // satisfy both flags.
-      //
-      // NOTE (accepted trade-off, approved for this step): Firestore
-      // rules cannot strip fields, so a publicly-visible product
-      // document is returned whole (including purchasePrice /
-      // lowStockThreshold) to anyone who can query it. A leak-free
-      // storefront needs a separate public projection collection with
-      // only storefront-safe fields.
       allow read: if canViewProducts(businessId)
-        || (resource.data.isActive == true
-            && resource.data.get('isPublic', false) == true);
+        || (
+          resource.data.isActive == true
+          && resource.data.get('isPublic', false) == true
+        );
 
       allow create: if canManageProducts(businessId)
         && isValidProduct()
         && request.resource.data.createdBy == uid()
         && request.resource.data.updatedBy == uid();
 
-      // Checkout stock adjustment: a seller may *only* decrement stock
-      // as part of completing a sale. Every other field must remain
-      // exactly as stored, stock may never increase or go negative, and
-      // the audit stamp must be the caller. This grants no catalogue
-      // edit rights beyond selling.
+      // Checkout stock decrease.
       function isStockDecreaseOnly() {
         return canSell(businessId)
           && isValidProduct()
@@ -912,18 +1172,19 @@ service cloud.firestore {
           && unchanged('ownerId')
           && unchanged('createdAt')
           && unchanged('createdBy')
+          && unchanged('stockAdjustmentId')
+          && unchanged('stockMovementId')
           && request.resource.data.updatedBy == uid()
           && isInt(request.resource.data.stockQuantity)
           && request.resource.data.stockQuantity >= 0
-          && request.resource.data.stockQuantity < resource.data.stockQuantity;
+          && request.resource.data.stockQuantity
+            < resource.data.stockQuantity;
       }
 
-      // Manual stock adjustment: an inventory adjuster may change ONLY
-      // stockQuantity (+ audit stamps) - in either direction - and only
-      // together with an adjustment movement in the same transaction
-      // (getAfter pins the pairing, so stock can never move on its own).
+      // Manual stock adjustment.
       function isStockAdjustmentOnly() {
         let movementPath = /databases/$(database)/documents/businesses/$(businessId)/inventory_movements/$(request.resource.data.stockAdjustmentId);
+
         return canAdjustStock(businessId)
           && isStr(request.resource.data.stockAdjustmentId)
           && existsAfter(movementPath)
@@ -957,32 +1218,86 @@ service cloud.firestore {
           && unchanged('ownerId')
           && unchanged('createdAt')
           && unchanged('createdBy')
+          && unchanged('stockMovementId')
           && request.resource.data.updatedBy == uid()
           && isInt(request.resource.data.stockQuantity)
           && request.resource.data.stockQuantity >= 0
           && request.resource.data.stockQuantity <= 1000000000;
       }
 
-      // Covers normal edits and activate/deactivate. Audit fields are
-      // preserved and retagged with the current user.
-      allow update: if (canManageProducts(businessId)
+      // Purchase receipt stock increase.
+      function isPurchaseReceiptOnly() {
+        let movementPath = /databases/$(database)/documents/businesses/$(businessId)/inventory_movements/$(request.resource.data.stockMovementId);
+
+        return canAdjustStock(businessId)
+          && isStr(request.resource.data.stockMovementId)
+          && existsAfter(movementPath)
+          && getAfter(movementPath).data.id
+            == request.resource.data.stockMovementId
+          && getAfter(movementPath).data.businessId == businessId
+          && getAfter(movementPath).data.productId == productId
+          && getAfter(movementPath).data.reason == 'purchase_received'
+          && getAfter(movementPath).data.createdBy == uid()
+          && getAfter(movementPath).data.purchaseId is string
+          && getAfter(movementPath).data.previousStock
+            == resource.data.stockQuantity
+          && getAfter(movementPath).data.quantityDelta
+            == request.resource.data.stockQuantity
+              - resource.data.stockQuantity
+          && getAfter(movementPath).data.resultingStock
+            == request.resource.data.stockQuantity
+          && unchanged('id')
+          && unchanged('name')
+          && unchanged('nameLower')
+          && unchanged('nameTokens')
+          && unchanged('sku')
+          && unchanged('skuLower')
+          && unchanged('barcode')
+          && unchanged('categoryId')
+          && unchanged('categoryName')
+          && unchanged('description')
+          && unchanged('unit')
+          && unchanged('purchasePrice')
+          && unchanged('sellingPrice')
+          && unchanged('lowStockThreshold')
+          && unchanged('imageUrl')
+          && unchanged('imagePublicId')
+          && unchanged('imageFormat')
+          && unchanged('imageWidth')
+          && unchanged('imageHeight')
+          && unchanged('imageResourceType')
+          && unchanged('isActive')
+          && unchanged('isPublic')
+          && unchanged('businessId')
+          && unchanged('ownerId')
+          && unchanged('createdAt')
+          && unchanged('createdBy')
+          && unchanged('stockAdjustmentId')
+          && request.resource.data.updatedBy == uid()
+          && isInt(request.resource.data.stockQuantity)
+          && request.resource.data.stockQuantity
+            > resource.data.stockQuantity
+          && request.resource.data.stockQuantity <= 1000000000;
+      }
+
+      allow update: if (
+          canManageProducts(businessId)
           && isValidProduct()
           && unchanged('createdAt')
           && unchanged('createdBy')
           && unchanged('businessId')
           && unchanged('ownerId')
-          && request.resource.data.updatedBy == uid())
+          && request.resource.data.updatedBy == uid()
+        )
         || isStockDecreaseOnly()
-        || isStockAdjustmentOnly();
+        || isStockAdjustmentOnly()
+        || isPurchaseReceiptOnly();
 
-      // Spec section 9: products are never hard-deleted by a client.
       allow delete: if false;
     }
 
     // -----------------------------------------------------------------
     // businesses/{businessId}/counters/{counterId}
-    // Transactional counters (SKU sequence). Advancing a counter changes
-    // product identifiers, so it needs the same rights as editing products.
     // -----------------------------------------------------------------
 
     match /businesses/{businessId}/counters/{counterId} {
@@ -995,17 +1310,15 @@ service cloud.firestore {
       }
 
       allow read: if canViewProducts(businessId);
-      allow create: if canManageProducts(businessId) && isValidCounter();
-      allow update: if canManageProducts(businessId) && isValidCounter();
+      allow create: if canManageProducts(businessId)
+        && isValidCounter();
+      allow update: if canManageProducts(businessId)
+        && isValidCounter();
       allow delete: if false;
     }
 
     // -----------------------------------------------------------------
     // businesses/{businessId}/skuIndex/{skuKey}
-    // businesses/{businessId}/barcodeIndex/{barcodeKey}
-    // Firestore has no native unique constraint, so uniqueness inside a
-    // business is enforced with a transactional "claim" document whose id
-    // is the normalized SKU/barcode value.
     // -----------------------------------------------------------------
 
     match /businesses/{businessId}/skuIndex/{skuKey} {
@@ -1019,10 +1332,16 @@ service cloud.firestore {
       }
 
       allow read: if canViewProducts(businessId);
-      allow create: if canManageProducts(businessId) && isValidSkuClaim();
-      allow update: if canManageProducts(businessId) && isValidSkuClaim();
+      allow create: if canManageProducts(businessId)
+        && isValidSkuClaim();
+      allow update: if canManageProducts(businessId)
+        && isValidSkuClaim();
       allow delete: if canManageProducts(businessId);
     }
+
+    // -----------------------------------------------------------------
+    // businesses/{businessId}/barcodeIndex/{barcodeKey}
+    // -----------------------------------------------------------------
 
     match /businesses/{businessId}/barcodeIndex/{barcodeKey} {
 
@@ -1035,13 +1354,15 @@ service cloud.firestore {
       }
 
       allow read: if canViewProducts(businessId);
-      allow create: if canManageProducts(businessId) && isValidBarcodeClaim();
-      allow update: if canManageProducts(businessId) && isValidBarcodeClaim();
+      allow create: if canManageProducts(businessId)
+        && isValidBarcodeClaim();
+      allow update: if canManageProducts(businessId)
+        && isValidBarcodeClaim();
       allow delete: if canManageProducts(businessId);
     }
 
     // -----------------------------------------------------------------
-    // Default deny: nothing outside the rules above is reachable.
+    // Default deny
     // -----------------------------------------------------------------
 
     match /{document=**} {
