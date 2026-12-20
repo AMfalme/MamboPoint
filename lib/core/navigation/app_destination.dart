@@ -32,6 +32,7 @@ enum AppDestination {
     requiresAuthentication: false,
   ),
   purchases(label: 'Purchases', icon: Icons.shopping_cart_outlined),
+  purchaseHistory(label: 'Purchase History', icon: Icons.history_rounded),
   sales(label: 'Sales', icon: Icons.show_chart_rounded),
   settings(label: 'Settings', icon: Icons.settings_outlined),
   userManagement(label: 'User Management', icon: Icons.person_outline_rounded);
