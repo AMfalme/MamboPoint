@@ -214,39 +214,59 @@ Future<void> _save() async {
             const SizedBox(height: 12),
             Consumer(
               builder: (context, ref, child) {
-                final suppliers = ref.watch(suppliersProvider);
+                final suppliersAsync = ref.watch(suppliersProvider);
 
-                if (suppliers.isEmpty) {
-                  return const InputDecorator(
+                return suppliersAsync.when(
+                  data: (suppliers) {
+                    if (suppliers.isEmpty) {
+                      return const InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: 'Supplier',
+                          border: OutlineInputBorder(),
+                        ),
+                        child: Text('No suppliers available (optional)'),
+                      );
+                    }
+
+                    return DropdownButtonFormField<String>(
+                      decoration: const InputDecoration(
+                        labelText: 'Supplier',
+                        border: OutlineInputBorder(),
+                      ),
+                      initialValue: state.supplier as String?,
+                      items: suppliers.map<DropdownMenuItem<String>>((supplier) {
+                        return DropdownMenuItem<String>(
+                          value: supplier.id,
+                          child: Text(supplier.name),
+                        );
+                      }).toList(),
+                      onChanged: _isSaving
+                          ? null
+                          : (value) {
+                              ref
+                                  .read(addPurchaseProvider.notifier)
+                                  .setSupplier(value);
+                            },
+                    );
+                  },
+                  loading: () => const InputDecorator(
                     decoration: InputDecoration(
                       labelText: 'Supplier',
                       border: OutlineInputBorder(),
                     ),
-                    child: Text('No suppliers available (optional)'),
-                  );
-                }
-
-                return DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(
-                    labelText: 'Supplier',
-                    border: OutlineInputBorder(),
+                    child: SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   ),
-                  initialValue: state.supplier as String?,
-                  items: suppliers.map<DropdownMenuItem<String>>((supplier) {
-                    final name = supplier.toString();
-
-                    return DropdownMenuItem<String>(
-                      value: name,
-                      child: Text(name),
-                    );
-                  }).toList(),
-                  onChanged: _isSaving
-                      ? null
-                      : (value) {
-                          ref
-                              .read(addPurchaseProvider.notifier)
-                              .setSupplier(value);
-                        },
+                  error: (error, stackTrace) => InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: 'Supplier',
+                      border: OutlineInputBorder(),
+                    ),
+                    child: Text('Error loading suppliers'),
+                  ),
                 );
               },
             ),

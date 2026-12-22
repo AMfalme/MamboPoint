@@ -1,23 +1,39 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/product.dart';
+import '../../../models/supplier.dart';
 import '../data/purchase_models.dart';
+import '../data/supplier_repository.dart';
 
 import '../../../core/providers/firebase_providers.dart';
 import '../../../features/auth/providers/session_providers.dart';
 import '../data/purchase_repository.dart';
 
-// Placeholder suppliers - will be replaced by real Firestore reads when supplier collection is implemented
-final List<dynamic> _placeholderSuppliers = const <dynamic>[];
-
-// [Supplier] provider that returns all suppliers for the active business.
-// Currently returns the placeholder list; replace with real supplier repository when available.
-final Provider<List<dynamic>> suppliersProvider = Provider<List<dynamic>>((
-  ref,
-) {
-  return _placeholderSuppliers;
+// [Supplier] provider that returns all active suppliers for the active business.
+// Reads from Firestore so a supplier created in the purchase form or the
+// Suppliers page appears immediately in the purchase form's picker.
+final StreamProvider<List<Supplier>> suppliersProvider =
+    StreamProvider<List<Supplier>>((ref) {
+  final String businessId = ref.watch(requireBusinessIdProvider);
+  return ref
+      .watch(supplierRepositoryProvider)
+      .watchSuppliers(businessId: businessId, includeInactive: false);
 });
 
+/// All suppliers (active + inactive) for the Suppliers management page,
+/// so deactivated suppliers stay visible and reactivatable.
+final StreamProvider<List<Supplier>> businessSuppliersProvider =
+    StreamProvider<List<Supplier>>((ref) {
+  final String businessId = ref.watch(requireBusinessIdProvider);
+  return ref
+      .watch(supplierRepositoryProvider)
+      .watchSuppliers(businessId: businessId, includeInactive: true);
+});
+
+final Provider<SupplierRepository> supplierRepositoryProvider =
+    Provider<SupplierRepository>(
+  (ref) => SupplierRepository(ref.watch(firestoreProvider)),
+);
 
 
 // ---------------------------------------------------------------------------
@@ -208,8 +224,8 @@ class AddPurchaseNotifier extends Notifier<AddPurchaseState> {
   }
 
   /// Validation: checks that the form is valid and ready to save.
- /// Validation: checks that the form is valid and ready to save.
-bool get isValid {
+   /// Validation: checks that the form is valid and ready to save.
+  bool get isValid {
     if (state.products.isEmpty) return false;
 
     for (final line in state.products) {

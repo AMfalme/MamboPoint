@@ -33,7 +33,9 @@ enum AppDestination {
   ),
   purchases(label: 'Purchases', icon: Icons.shopping_cart_outlined),
   purchaseHistory(label: 'Purchase History', icon: Icons.history_rounded),
+  suppliers(label: 'Suppliers', icon: Icons.local_shipping_outlined),
   sales(label: 'Sales', icon: Icons.show_chart_rounded),
+  reports(label: 'Reports', icon: Icons.analytics_outlined),
   settings(label: 'Settings', icon: Icons.settings_outlined),
   userManagement(label: 'User Management', icon: Icons.person_outline_rounded);
 

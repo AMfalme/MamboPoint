@@ -43,12 +43,47 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
         widget.current == AppDestination.stockLevels ||
         widget.current == AppDestination.stockAdjustments)
       'Inventory',
+    if (widget.current == AppDestination.purchases ||
+        widget.current == AppDestination.purchaseHistory)
+      'Purchases',
     if (widget.current == AppDestination.sales ||
-        widget.current == AppDestination.customers ||
-        widget.current == AppDestination.purchases)
+        widget.current == AppDestination.customers)
       'Sales',
-    if (widget.current == AppDestination.purchases) 'Purchases',
   };
+
+  bool _isGroupActive(String group) {
+    switch (group) {
+      case 'Inventory':
+        return widget.current == AppDestination.inventory ||
+            widget.current == AppDestination.products ||
+            widget.current == AppDestination.stockOverview ||
+            widget.current == AppDestination.categories ||
+            widget.current == AppDestination.stockLevels ||
+            widget.current == AppDestination.stockAdjustments;
+      case 'Purchases':
+        return widget.current == AppDestination.purchases ||
+            widget.current == AppDestination.purchaseHistory;
+      case 'Sales':
+        return widget.current == AppDestination.sales ||
+            widget.current == AppDestination.customers;
+      default:
+        return false;
+    }
+  }
+
+  void _toggleGroup(String group) {
+    final bool isActive = _isGroupActive(group);
+    setState(() {
+      if (_expandedGroups.contains(group)) {
+        if (!isActive) {
+          _expandedGroups.remove(group);
+        }
+      } else {
+        _expandedGroups.clear();
+        _expandedGroups.add(group);
+      }
+    });
+  }
 
   List<_SubmenuItem> _inventoryChildren() {
     final List<_SubmenuItem> all = <_SubmenuItem>[
@@ -107,16 +142,6 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
       selected: widget.current == AppDestination.userManagement,
       onTap: () => _selectDestination(AppDestination.userManagement),
     );
-  }
-
-  void _toggleGroup(String group) {
-    setState(() {
-      if (_expandedGroups.contains(group)) {
-        _expandedGroups.remove(group);
-      } else {
-        _expandedGroups.add(group);
-      }
-    });
   }
 
   void _selectDestination(AppDestination destination) {
@@ -212,17 +237,14 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 _buildGroup(
                   label: 'Inventory',
                   icon: Icons.inventory_2_outlined,
-                  selected:
-                      widget.current == AppDestination.inventory ||
-                      widget.current == AppDestination.products ||
-                      widget.current == AppDestination.stockOverview,
+                  defaultDestination: AppDestination.stockOverview,
                   children: _inventoryChildren(),
                 ),
 
                 _buildGroup(
                   label: 'Purchases',
                   icon: Icons.shopping_cart_outlined,
-                  selected: widget.current == AppDestination.purchases,
+                  defaultDestination: AppDestination.purchaseHistory,
                   children: [
                     _SubmenuItem(
                       label: 'Add Purchase',
@@ -244,16 +266,6 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                       onTap: () => _showPlaceholder('Suppliers'),
                     ),
                     _SubmenuItem(
-                      label: 'Purchase Orders',
-                      icon: Icons.receipt_long_outlined,
-                      onTap: () => _showPlaceholder('Purchase Orders'),
-                    ),
-                    _SubmenuItem(
-                      label: 'Goods Received',
-                      icon: Icons.inventory_outlined,
-                      onTap: () => _showPlaceholder('Goods Received'),
-                    ),
-                    _SubmenuItem(
                       label: 'Purchase Returns',
                       icon: Icons.assignment_return_outlined,
                       onTap: () => _showPlaceholder('Purchase Returns'),
@@ -264,19 +276,18 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 _buildGroup(
                   label: 'Sales',
                   icon: Icons.trending_up_rounded,
-                  selected:
-                      widget.current == AppDestination.sales ||
-                      widget.current == AppDestination.customers,
+                  defaultDestination: AppDestination.products,
                   children: [
                     _SubmenuItem(
                       label: 'New Sale',
                       icon: Icons.point_of_sale_outlined,
-                      onTap: () => _selectDestination(AppDestination.sales),
+                      onTap: () => _selectDestination(AppDestination.products),
                     ),
                     _SubmenuItem(
                       label: 'Sales History',
                       icon: Icons.history_rounded,
-                      onTap: () => _showPlaceholder('Sales History'),
+                      selected: widget.current == AppDestination.sales,
+                      onTap: () => _selectDestination(AppDestination.sales),
                     ),
                     _SubmenuItem(
                       label: 'Customers',
@@ -295,7 +306,8 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                 _buildSingleItem(
                   label: 'Reports',
                   icon: Icons.analytics_outlined,
-                  onTap: () => _showPlaceholder('Reports'),
+                  selected: widget.current == AppDestination.reports,
+                  onTap: () => _selectDestination(AppDestination.reports),
                 ),
 
                 _buildSingleItem(
@@ -369,6 +381,8 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     required VoidCallback onTap,
     bool selected = false,
     Color? foreground,
+    Widget? trailing,
+    VoidCallback? onTrailingTap,
   }) {
     final Color color =
         foreground ?? (selected ? Colors.white : const Color(0xFF20202A));
@@ -412,6 +426,13 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                         ),
                       ),
                     ],
+                    if (!widget.collapsed && trailing != null) ...[
+                      const SizedBox(width: AppSpacing.md),
+                      GestureDetector(
+                        onTap: onTrailingTap,
+                        child: trailing,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -426,17 +447,31 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     required String label,
     required IconData icon,
     required List<_SubmenuItem> children,
-    bool selected = false,
+    required AppDestination defaultDestination,
   }) {
     final bool expanded = _expandedGroups.contains(label);
+    final bool isActive = _isGroupActive(label);
+    final Color color = isActive ? Colors.white : const Color(0xFF20202A);
 
     return Column(
       children: [
         _buildSingleItem(
           label: label,
           icon: icon,
-          selected: selected && !widget.collapsed,
-          onTap: () => _toggleGroup(label),
+          selected: isActive && !widget.collapsed,
+          onTap: () {
+            _selectDestination(defaultDestination);
+            setState(() {
+              _expandedGroups.clear();
+              _expandedGroups.add(label);
+            });
+          },
+          trailing: Icon(
+            expanded ? Icons.arrow_drop_down_rounded : Icons.chevron_right_rounded,
+            size: 21,
+            color: color,
+          ),
+          onTrailingTap: () => _toggleGroup(label),
         ),
         if (expanded) ...children.map(_buildSubmenuItem),
       ],

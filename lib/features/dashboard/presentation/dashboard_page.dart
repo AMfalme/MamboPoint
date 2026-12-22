@@ -2,11 +2,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/providers/firebase_providers.dart';
-import '../../../core/utils/currency_formatter.dart';
-import '../../../core/utils/error_mapper.dart';
-import '../../../features/auth/providers/session_providers.dart';
-import '../../../features/dashboard/data/dashboard_repository.dart';
 import '../../../features/dashboard/providers/dashboard_providers.dart';
 import '../../../models/product.dart';
 import '../../../features/sales/data/sale_models.dart';
@@ -20,7 +15,6 @@ class DashboardPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Watch dashboard data streams
-    final salesAsync = ref.watch(watchSalesProvider);
     final productsAsync = ref.watch(watchProductsProvider);
     final todaySalesAsync = ref.watch(todaySalesProvider);
     final ordersTodayAsync = ref.watch(ordersTodayProvider);
@@ -196,7 +190,8 @@ class DashboardPage extends ConsumerWidget {
           physics: const NeverScrollableScrollPhysics(),
           crossAxisSpacing: 14,
           mainAxisSpacing: 14,
-          childAspectRatio: columns == 4 ? 1.45 : 1.9,
+          // Give cards more vertical room, especially on narrow screens.
+          childAspectRatio: columns == 4 ? 1.35 : 1.55,
           children: cards,
         );
       },
@@ -211,58 +206,59 @@ class DashboardPage extends ConsumerWidget {
     String subtitle,
   ) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.grey.shade200),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
-              Icon(icon, color: color, size: 22),
+              Icon(icon, color: color, size: 20),
               const Spacer(),
               Icon(
                 Icons.more_horiz,
                 color: Colors.grey.shade400,
+                size: 18,
               ),
             ],
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: Colors.grey.shade600,
-                  fontSize: 12,
-                ),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.grey.shade600,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF26352B),
               ),
-              const SizedBox(height: 5),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF26352B),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: color,
-                ),
-              ),
-            ],
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              color: color,
+            ),
           ),
         ],
       ),
@@ -274,6 +270,15 @@ class DashboardPage extends ConsumerWidget {
       data: (sales) {
         final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+        if (sales.isEmpty) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: _cardDecoration(),
+            child: const Text('No sales data available yet.'),
+          );
+        }
+
         return Container(
           padding: const EdgeInsets.all(18),
           decoration: _cardDecoration(),
@@ -281,7 +286,7 @@ class DashboardPage extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'KES ${sales.last}',
+                _formatCurrency(sales.last),
                 style: const TextStyle(
                   fontSize: 25,
                   fontWeight: FontWeight.w800,
@@ -493,6 +498,10 @@ class _SalesChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (values.isEmpty || size.width <= 0 || size.height <= 0) {
+      return;
+    }
+
     const horizontalPadding = 8.0;
     const verticalPadding = 12.0;
 
@@ -500,15 +509,19 @@ class _SalesChartPainter extends CustomPainter {
     final chartHeight = size.height - verticalPadding * 2;
 
     final maxValue = values.reduce((a, b) => a > b ? a : b);
+    final scaleMaximum = maxValue > 0 ? maxValue * 1.2 : 1.0;
 
     final points = List.generate(values.length, (index) {
-      return Offset(
-        horizontalPadding +
-            (chartWidth * index / (values.length - 1)),
-        size.height -
-            verticalPadding -
-            (values[index] / (maxValue * 1.2)) * chartHeight,
-      );
+      final x = values.length == 1
+          ? size.width / 2
+          : horizontalPadding + chartWidth * index / (values.length - 1);
+
+      final y = size.height -
+          verticalPadding -
+          (values[index].clamp(0.0, double.infinity) / scaleMaximum) *
+              chartHeight;
+
+      return Offset(x, y);
     });
 
     final gridPaint = Paint()
@@ -529,7 +542,6 @@ class _SalesChartPainter extends CustomPainter {
     for (int i = 1; i < points.length; i++) {
       final previous = points[i - 1];
       final current = points[i];
-
       final midpoint = (previous.dx + current.dx) / 2;
 
       path.cubicTo(
@@ -543,8 +555,8 @@ class _SalesChartPainter extends CustomPainter {
     }
 
     final fillPath = Path.from(path)
-      ..lineTo(points.last.dx, size.height)
-      ..lineTo(points.first.dx, size.height)
+      ..lineTo(points.last.dx, size.height - verticalPadding)
+      ..lineTo(points.first.dx, size.height - verticalPadding)
       ..close();
 
     final fillPaint = Paint()
@@ -567,21 +579,26 @@ class _SalesChartPainter extends CustomPainter {
 
     canvas.drawPath(path, linePaint);
 
-    final pointPaint = Paint()
-      ..color = const Color(0xFF287A52);
+    final pointPaint = Paint()..color = const Color(0xFF287A52);
 
     for (final point in points) {
       canvas.drawCircle(point, 4, pointPaint);
-      canvas.drawCircle(
-        point,
-        2,
-        Paint()..color = Colors.white,
-      );
+      canvas.drawCircle(point, 2, Paint()..color = Colors.white);
     }
   }
 
   @override
   bool shouldRepaint(covariant _SalesChartPainter oldDelegate) {
-    return oldDelegate.values != values;
+    if (oldDelegate.values.length != values.length) {
+      return true;
+    }
+
+    for (var i = 0; i < values.length; i++) {
+      if (oldDelegate.values[i] != values[i]) {
+        return true;
+      }
+    }
+
+    return false;
   }
 }

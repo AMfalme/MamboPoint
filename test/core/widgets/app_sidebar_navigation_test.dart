@@ -124,4 +124,86 @@ void main() {
     await tester.pump();
     expect(selected.last, AppDestination.stockLevels);
   });
+
+  testWidgets('clicking Dashboard navigates to Dashboard', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    await tester.tap(find.text('Dashboard').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.dashboard);
+  });
+
+  testWidgets('clicking Sales navigates to Products (POS)', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    await tester.tap(find.text('Sales').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.products);
+  });
+
+  testWidgets('clicking Inventory navigates to Stock Overview and expands', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    await tester.tap(find.text('Inventory').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.stockOverview);
+    expect(find.text('Stock Overview'), findsOneWidget);
+  });
+
+  testWidgets('clicking Purchases navigates to Purchase History and expands', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    await tester.tap(find.text('Purchases').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.purchaseHistory);
+    expect(find.text('Purchase History'), findsOneWidget);
+  });
+
+  testWidgets('clicking Reports navigates to Reports', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    await tester.tap(find.text('Reports').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.reports);
+  });
+
+  testWidgets('clicking Settings navigates to Settings', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    await tester.tap(find.text('Settings').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.settings);
+  });
+
+  testWidgets('chevron toggles group expansion', (WidgetTester tester) async {
+    await pumpSidebar(tester);
+    expect(find.text('Stock Overview'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.expand_less).first);
+    await tester.pump();
+    expect(find.text('Stock Overview'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.expand_more).first);
+    await tester.pump();
+    expect(find.text('Stock Overview'), findsOneWidget);
+  });
+
+  testWidgets('opening one group closes the previously open group', (
+    WidgetTester tester,
+  ) async {
+    await pumpSidebar(tester);
+    expect(find.text('Stock Overview'), findsOneWidget);
+
+    await tester.tap(find.text('Purchases').first);
+    await tester.pump();
+    expect(selected.last, AppDestination.purchaseHistory);
+    expect(find.text('Purchase History'), findsOneWidget);
+    expect(find.text('Stock Overview'), findsNothing);
+  });
 }

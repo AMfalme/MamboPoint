@@ -94,6 +94,12 @@ class ErrorMessages {
   static const String saveCategory =
       "We couldn't save this category. Please check your connection and try "
       'again.';
+  static const String loadSuppliers =
+      "We couldn't load your suppliers. Please check your connection and try "
+      'again.';
+  static const String saveSupplier =
+      "We couldn't save this supplier. Please check your connection and try "
+      'again.';
   static const String updateStatus =
       "We couldn't update this product's status. Please try again.";
   static const String uploadImage =

@@ -18,8 +18,10 @@ import 'features/products/presentation/categories_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
 import 'features/products/presentation/products_page.dart';
 import 'features/products/presentation/stock_levels_page.dart';
+import 'features/reports/presentation/reports_page.dart';
 import 'features/business/presentation/user_management_page.dart';
 import 'features/sales/presentation/stock_adjustments_page.dart';
+import 'features/sales/presentation/sales_history_page.dart';
 import 'features/purchases/presentation/add_purchase_page.dart';
 import 'features/purchases/presentation/purchase_history_page.dart';
 import 'features/shop/presentation/shop_page.dart';
@@ -126,12 +128,17 @@ class _MyAppState extends ConsumerState<MyApp> {
         return const AddPurchasePage();
       case AppDestination.purchaseHistory:
         return PurchaseHistoryPage();
+      case AppDestination.sales:
+        return const SalesHistoryPage();
 
       case AppDestination.stockAdjustments:
         return const StockAdjustmentsPage();
 
       case AppDestination.userManagement:
         return const UserManagementPage();
+
+      case AppDestination.reports:
+        return const ReportsPage();
 
       default:
         return Center(

@@ -29,9 +29,13 @@ class FirestorePaths {
 
 
   static const String purchasesCollection = 'purchases';
+  static const String suppliersCollection = 'suppliers';
 
   static String purchases(String businessId) =>
       '${business(businessId)}/$purchasesCollection';
+
+  static String suppliers(String businessId) =>
+      '${business(businessId)}/$suppliersCollection';
 
 
 
