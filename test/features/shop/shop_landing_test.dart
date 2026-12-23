@@ -208,6 +208,47 @@ void main() {
     expect(find.text('Sign In'), findsNothing);
   });
 
+  testWidgets('customer sees public products and can log out from the Shop', (
+    WidgetTester tester,
+  ) async {
+    final _FakeAuthRepository repo =
+        _FakeAuthRepository(() => fakeAuth.emit(null));
+
+    fakeAuth.emit(_FakeUser('cust-uid'));
+    await pumpApp(
+      tester,
+      profile: const AppUser(
+        uid: 'cust-uid',
+        businessId: '',
+        role: UserRole.customer,
+        accountType: AccountType.customer,
+        email: 'shopper@example.com',
+        displayName: 'Shopper',
+      ),
+      authRepository: repo,
+    );
+    await settle(tester);
+
+    // Public catalogue is visible to the customer (no permission error).
+    expect(find.text('MamboPoint Store'), findsOneWidget);
+    expect(find.text('Fresh Tomatoes'), findsWidgets);
+
+    // No private management actions leak to the customer.
+    expect(find.text('Add product'), findsNothing);
+    expect(find.text('Categories'), findsNothing);
+
+    // Logout is reachable from the Shop account menu.
+    await tester.tap(find.byTooltip('Account'));
+    await settle(tester);
+    await tester.tap(find.text('Logout'));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(repo.signOutCalled, isTrue);
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(find.text('MamboPoint Store'), findsNothing);
+  });
+
   testWidgets('owner without a business sees Create business, not Dashboard', (
     WidgetTester tester,
   ) async {

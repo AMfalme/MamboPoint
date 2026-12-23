@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../models/app_user.dart';
 import '../../../models/category.dart';
 import '../../../models/product.dart';
 import '../../../core/providers/firebase_providers.dart';
@@ -13,6 +14,7 @@ import '../../../features/shop/providers/shop_providers.dart';
 import '../../../features/shop/providers/cart_provider.dart';
 import '../../auth/presentation/login_page.dart';
 import '../../auth/presentation/signup_page.dart';
+import '../../auth/providers/auth_providers.dart';
 import '../../auth/providers/session_providers.dart';
 import '../../business/presentation/create_business_page.dart';
 import 'shop_product_card.dart';
@@ -262,6 +264,36 @@ class _ShopPageState extends ConsumerState<ShopPage> {
               icon: const Icon(Icons.dashboard_outlined, size: 18),
               label: const Text('Dashboard'),
             ),
+
+          // Sign out for any signed-in user (customers especially, who have
+          // no private sidebar to reach logout from).
+          if (userAsync.value != null)
+            PopupMenuButton<String>(
+              tooltip: 'Account',
+              icon: const Icon(Icons.account_circle),
+              onSelected: (value) async {
+                if (value != 'logout') return;
+                await ref.read(authRepositoryProvider).signOut();
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem<String>(
+                  enabled: false,
+                  child: _ShopAccountLabel(
+                    user: ref.read(currentUserProfileProvider).value,
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'logout',
+                  child: Row(
+                    children: [
+                      Icon(Icons.logout, size: 18),
+                      SizedBox(width: 12),
+                      Text('Logout'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
 
@@ -419,6 +451,32 @@ class _ShopPageState extends ConsumerState<ShopPage> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _ShopAccountLabel extends StatelessWidget {
+  const _ShopAccountLabel({this.user});
+
+  final AppUser? user;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppUser? account = user;
+    final String name = account?.displayName.isNotEmpty == true
+        ? account!.displayName
+        : (account?.email.isNotEmpty == true ? account!.email : 'Account');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (account != null && account.email.isNotEmpty)
+          Text(
+            account.email,
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+      ],
     );
   }
 }

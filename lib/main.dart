@@ -14,7 +14,6 @@ import 'features/auth/providers/session_providers.dart';
 import 'models/account_type.dart';
 import 'models/app_user.dart';
 import 'features/dashboard/presentation/dashboard_page.dart';
-import 'features/dashboard/presentation/dashboard_starter_page.dart';
 import 'features/products/presentation/categories_page.dart';
 import 'features/products/presentation/inventory_dashboard_page.dart';
 import 'features/products/presentation/products_page.dart';

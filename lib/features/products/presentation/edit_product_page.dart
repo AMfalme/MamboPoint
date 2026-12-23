@@ -15,6 +15,7 @@ import '../../../models/product.dart';
 import '../../auth/providers/session_providers.dart';
 import '../providers/category_providers.dart';
 import '../providers/product_list_provider.dart';
+import 'widgets/create_category_dialog.dart';
 import 'widgets/product_image_field.dart';
 
 /// Screen for editing an existing product.
@@ -118,7 +119,46 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
   // CATEGORY MANAGEMENT
   // ---------------------------------------------------------------------------
 
-  Future<void> _loadCategories() async {
+  Future<void> _createCategory() async {
+    final form = await showCreateCategoryDialog(context);
+    if (form == null || !mounted) return;
+
+    final String uid = ref.read(currentUserIdProvider) ?? '';
+    if (uid.isEmpty) {
+      AppSnack.error(context, ErrorMessages.sessionExpired);
+      return;
+    }
+
+    try {
+      final String businessId = ref.read(requireBusinessIdProvider);
+      final String categoryId = await ref
+          .read(categoryRepositoryProvider)
+          .createCategory(
+            businessId: businessId,
+            name: form.name,
+            description: form.description,
+            createdBy: uid,
+          );
+
+      // Refresh the list so the new category is selectable and selected.
+      await _loadCategories(selectId: categoryId);
+      if (!mounted) return;
+      AppSnack.success(context, 'Category created');
+    } on AppException catch (e) {
+      if (!mounted) return;
+      AppSnack.error(context, e.userMessage);
+    } catch (error, stackTrace) {
+      logError(error, stackTrace, context: 'EditProductPage.createCategory');
+      if (!mounted) return;
+      AppSnack.error(
+        context,
+        mapError(error, fallbackMessage: ErrorMessages.saveCategory)
+            .userMessage,
+      );
+    }
+  }
+
+  Future<void> _loadCategories({String? selectId}) async {
     try {
       final String businessId = ref.read(requireBusinessIdProvider);
 
@@ -137,7 +177,9 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
         _availableCategoryNames =
             categories.map((Category c) => c.name).toList(growable: false);
 
-        if (!_availableCategoryIds.contains(_selectedCategoryId)) {
+        if (selectId != null && categories.any((c) => c.id == selectId)) {
+          _selectedCategoryId = selectId;
+        } else if (!_availableCategoryIds.contains(_selectedCategoryId)) {
           _selectedCategoryId = _availableCategoryIds.isNotEmpty
               ? _availableCategoryIds.first
               : null;
@@ -435,31 +477,51 @@ class _EditProductPageState extends ConsumerState<EditProductPage> {
 
         if (_isLoadingCategories)
           const LinearProgressIndicator()
-        else if (_availableCategoryIds.isNotEmpty)
-          DropdownButtonFormField<String>(
-            initialValue: _selectedCategoryId,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Product Category',
-              border: OutlineInputBorder(),
-            ),
-            items: List<DropdownMenuItem<String>>.generate(
-              _availableCategoryIds.length,
-              (int index) => DropdownMenuItem<String>(
-                value: _availableCategoryIds[index],
-                child: Text(_availableCategoryNames[index]),
-              ),
-            ),
-            onChanged: (newValue) {
-              setState(() => _selectedCategoryId = newValue);
-            },
-            validator: (value) =>
-                value == null ? 'Please select a category' : null,
-          )
         else
-          const Text(
-            'No categories available. Create a category first.',
-          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_availableCategoryIds.isNotEmpty)
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedCategoryId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Product Category',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: List<DropdownMenuItem<String>>.generate(
+                      _availableCategoryIds.length,
+                      (int index) => DropdownMenuItem<String>(
+                        value: _availableCategoryIds[index],
+                        child: Text(_availableCategoryNames[index]),
+                      ),
+                    ),
+                    onChanged: (newValue) {
+                      setState(() => _selectedCategoryId = newValue);
+                    },
+                    validator: (value) =>
+                        value == null ? 'Please select a category' : null,
+                  ),
+                )
+              else
+                Expanded(
+                  child: Text(
+                    'No categories yet.',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(color: Colors.grey),
+                  ),
+                ),
+              const SizedBox(width: 12),
+              IconButton(
+                tooltip: 'New category',
+                onPressed: _isSaving ? null : _createCategory,
+                icon: const Icon(Icons.add),
+              ),
+            ],
+          )
       ],
     );
   }
