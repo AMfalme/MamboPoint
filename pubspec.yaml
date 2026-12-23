@@ -47,6 +47,7 @@ dependencies:
   # Product image selection (gallery/camera) for Add/Edit product.
   # Bytes are read via XFile.readAsBytes(), which works on web and mobile.
   image_picker: ^1.1.2
+  google_fonts: ^9.0.0
 
 dev_dependencies:
   flutter_test:

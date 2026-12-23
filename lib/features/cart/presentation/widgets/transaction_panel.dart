@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/widgets/app_snack.dart';
 import '../../../auth/providers/session_providers.dart';
 import '../../providers/cart_provider.dart';
 
@@ -283,11 +284,20 @@ class _LineTile extends ConsumerWidget {
         children: <Widget>[
           _Stepper(
             quantity: line.quantity,
-            onIncrement: () => cart.add(
-              line.product,
-              businessId: cart.businessId ??
-                  ref.read(requireBusinessIdProvider),
-            ),
+            onIncrement: () {
+              final bool added = cart.add(
+                line.product,
+                businessId: cart.businessId ??
+                    ref.read(requireBusinessIdProvider),
+              );
+              if (!added) {
+                if (!context.mounted) return;
+                AppSnack.error(
+                  context,
+                  'Cannot add more ${line.product.name}: stock limit reached.',
+                );
+              }
+            },
             onDecrement: () => cart.removeOne(line.product.id),
           ),
           const SizedBox(width: AppSpacing.md),

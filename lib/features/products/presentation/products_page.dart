@@ -410,12 +410,20 @@ class _ProductsPageState extends ConsumerState<ProductsPage> {
                       widget.onToggleActive ?? _internalOnToggleActive!,
                   onDelete: widget.onDelete ?? _internalOnDelete!,
                   onAddToCart: widget.showTransaction
-                      ? (Product product) => ref
-                            .read(cartProvider.notifier)
-                            .add(
-                              product,
-                              businessId: ref.read(requireBusinessIdProvider),
-                            )
+                      ? (Product product) {
+                          final bool added = ref
+                              .read(cartProvider.notifier)
+                              .add(
+                                product,
+                                businessId: ref.read(requireBusinessIdProvider),
+                              );
+                          if (!added) {
+                            AppSnack.error(
+                              context,
+                              'Cannot add more ${product.name}: stock limit reached.',
+                            );
+                          }
+                        }
                       : null,
                 ),
               );

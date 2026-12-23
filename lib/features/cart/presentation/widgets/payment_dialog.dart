@@ -363,6 +363,7 @@ class _CashFields extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         TextFormField(
+          key: const ValueKey('cash-amount-received'),
           controller: receivedController,
           enabled: enabled,
           autofocus: true,
@@ -451,6 +452,7 @@ class _MpesaFields extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         TextFormField(
+          key: const ValueKey('mpesa-confirmation-code'),
           controller: codeController,
           enabled: enabled,
           autofocus: true,

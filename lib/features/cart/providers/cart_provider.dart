@@ -62,10 +62,12 @@ class CartNotifier extends Notifier<List<CartLine>> {
   /// Ignores inactive and out-of-stock products, caps the resulting
   /// quantity at the product's current stock snapshot, and refuses
   /// lines from a different business than the cart's current one.
-  void add(Product product, {required String businessId}) {
-    if (!product.isActive) return;
-    if (product.stockQuantity <= 0) return;
-    if (!_bindBusiness(businessId)) return;
+  /// Returns [true] when a unit was added, [false] when blocked
+  /// (inactive, out of stock, wrong business, or stock cap reached).
+  bool add(Product product, {required String businessId}) {
+    if (!product.isActive) return false;
+    if (product.stockQuantity <= 0) return false;
+    if (!_bindBusiness(businessId)) return false;
 
     final int index = state.indexWhere(
       (CartLine line) => line.product.id == product.id,
@@ -73,20 +75,25 @@ class CartNotifier extends Notifier<List<CartLine>> {
 
     if (index < 0) {
       state = <CartLine>[...state, CartLine(product: product, quantity: 1)];
-      return;
+      return true;
     }
 
     final CartLine line = state[index];
-    if (line.quantity >= product.stockQuantity) return; // Stock cap.
+    if (line.quantity >= product.stockQuantity) return false; // Stock cap.
     state = <CartLine>[...state]
       ..[index] = line.copyWith(quantity: line.quantity + 1);
+    return true;
   }
 
   /// Adds [quantity] units at once, used by the stepper's plus button.
-  void addMany(Product product, int quantity, {required String businessId}) {
+  ///
+  /// Returns [true] if at least one unit was added.
+  bool addMany(Product product, int quantity, {required String businessId}) {
+    bool added = false;
     for (int i = 0; i < quantity; i++) {
-      add(product, businessId: businessId);
+      if (add(product, businessId: businessId)) added = true;
     }
+    return added;
   }
 
   /// Removes one unit, dropping the line when it reaches zero.

@@ -11,13 +11,14 @@ import '../../../core/utils/error_mapper.dart';
 /// Firebase exceptions.
 class AuthRepository {
   AuthRepository({
-    FirebaseAuth? auth,
-    GoogleSignIn? googleSignIn,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _googleSignIn = googleSignIn ?? GoogleSignIn();
+  FirebaseAuth? auth,
+  GoogleSignIn? googleSignIn,
+})  : _auth = auth ?? FirebaseAuth.instance,
+      _googleSignIn = googleSignIn ??
+          (kIsWeb ? null : GoogleSignIn());
 
-  final FirebaseAuth _auth;
-  final GoogleSignIn _googleSignIn;
+final FirebaseAuth _auth;
+final GoogleSignIn? _googleSignIn;
 
   /// The currently signed-in Firebase user, or null.
   User? get currentUser => _auth.currentUser;
@@ -132,42 +133,60 @@ class AuthRepository {
   /// caller whether this sign-in just created the account; callers use it
   /// to create a Firestore profile only for brand-new Google users and
   /// never overwrite an existing one.
-  Future<UserCredential> signInWithGoogleCredential() async {
-    try {
-      final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
+ Future<UserCredential> signInWithGoogleCredential() async {
+  try {
+    // FLUTTER WEB
+    if (kIsWeb) {
+      final GoogleAuthProvider googleProvider =
+          GoogleAuthProvider();
 
-      if (googleUser == null) {
-        throw const AppException(
-          userMessage: 'Sign-in was cancelled.',
-          code: 'cancelled-by-user',
-        );
-      }
+      googleProvider.addScope('email');
+      googleProvider.addScope('profile');
 
-      final GoogleSignInAuthentication googleAuth =
-          await googleUser.authentication;
-
-      final credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
-      );
-
-      final userCredential = await _auth.signInWithCredential(credential);
-
-      return userCredential;
-    } on FirebaseAuthException catch (e, stackTrace) {
-      debugPrint('FIREBASE GOOGLE SIGN-IN ERROR: ${e.code}');
-      debugPrint('MESSAGE: ${e.message}');
-      debugPrintStack(stackTrace: stackTrace);
-
-      throw mapError(e, fallbackMessage: ErrorMessages.signIn);
-    } catch (e, stackTrace) {
-      debugPrint('GOOGLE SIGN-IN ERROR: $e');
-      debugPrintStack(stackTrace: stackTrace);
-
-      throw mapError(e, fallbackMessage: ErrorMessages.signIn);
+      return await _auth.signInWithPopup(googleProvider);
     }
-  }
 
+    // ANDROID / IOS
+    final GoogleSignInAccount? googleUser =
+        await _googleSignIn!.signIn();
+
+    if (googleUser == null) {
+      throw const AppException(
+        userMessage: 'Sign-in was cancelled.',
+        code: 'cancelled-by-user',
+      );
+    }
+
+    final GoogleSignInAuthentication googleAuth =
+        await googleUser.authentication;
+
+    final credential = GoogleAuthProvider.credential(
+      accessToken: googleAuth.accessToken,
+      idToken: googleAuth.idToken,
+    );
+
+    return await _auth.signInWithCredential(credential);
+
+  } on FirebaseAuthException catch (e, stackTrace) {
+    debugPrint('FIREBASE GOOGLE SIGN-IN ERROR: ${e.code}');
+    debugPrint('MESSAGE: ${e.message}');
+    debugPrintStack(stackTrace: stackTrace);
+
+    throw mapError(
+      e,
+      fallbackMessage: ErrorMessages.signIn,
+    );
+
+  } catch (e, stackTrace) {
+    debugPrint('GOOGLE SIGN-IN ERROR: $e');
+    debugPrintStack(stackTrace: stackTrace);
+
+    throw mapError(
+      e,
+      fallbackMessage: ErrorMessages.signIn,
+    );
+  }
+}
   /// Signs in with Google and returns the [User] (see
   /// [signInWithGoogleCredential] for the new-user signal).
   Future<User> signInWithGoogle() async {
@@ -180,16 +199,18 @@ class AuthRepository {
   // ---------------------------------------------------------------------------
 
   /// Signs the current user out of Firebase and Google.
-  Future<void> signOut() async {
-    try {
-      await _auth.signOut();
-      await _googleSignIn.signOut();
-    } catch (e, stackTrace) {
-      debugPrint('SIGN-OUT ERROR: $e');
-      debugPrintStack(stackTrace: stackTrace);
+   Future<void> signOut() async {
+  try {
+    await _auth.signOut();
 
-      // Ensure Firebase sign-out succeeds even if Google sign-out fails.
-      await _auth.signOut();
+    if (!kIsWeb) {
+      await _googleSignIn?.signOut();
     }
+  } catch (e, stackTrace) {
+    debugPrint('SIGN-OUT ERROR: $e');
+    debugPrintStack(stackTrace: stackTrace);
+
+    await _auth.signOut();
   }
+}
 }

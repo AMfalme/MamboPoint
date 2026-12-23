@@ -11,6 +11,11 @@ import '../navigation/app_destination.dart';
 import '../theme/app_colors.dart';
 import 'mambo_logo.dart';
 
+/// MamboPoint navigation sidebar.
+///
+/// Navigation, role checks and sign-out behavior are kept in this widget;
+/// the styling follows the MamboPoint dashboard's deep-green / bright-green
+/// brand palette.
 class AppSidebar extends ConsumerStatefulWidget {
   const AppSidebar({
     super.key,
@@ -26,8 +31,7 @@ class AppSidebar extends ConsumerStatefulWidget {
   final VoidCallback? onToggleCollapsed;
   final ValueChanged<AppDestination>? onSelect;
 
-  /// Called after a successful sign-out. `MyApp` uses it to return to the
-  /// public Shop; when null the auth-state listener there does the same.
+  /// Called after a successful sign-out.
   final VoidCallback? onLogout;
 
   @override
@@ -35,14 +39,14 @@ class AppSidebar extends ConsumerStatefulWidget {
 }
 
 class _AppSidebarState extends ConsumerState<AppSidebar> {
+  static const Color _green = Color(0xFF004D2B);
+  static const Color _deepGreen = Color(0xFF003B22);
+  static const Color _activeGreen = Color(0xFF18B51B);
+  static const Color _softGreen = Color(0xFFB8F0C1);
+  static const Color _orange = Color(0xFFFF9800);
+
   late final Set<String> _expandedGroups = <String>{
-    if (widget.current == AppDestination.products ||
-        widget.current == AppDestination.inventory ||
-        widget.current == AppDestination.stockOverview ||
-        widget.current == AppDestination.categories ||
-        widget.current == AppDestination.stockLevels ||
-        widget.current == AppDestination.stockAdjustments)
-      'Inventory',
+    if (_isInventoryDestination(widget.current)) 'Inventory',
     if (widget.current == AppDestination.purchases ||
         widget.current == AppDestination.purchaseHistory)
       'Purchases',
@@ -51,15 +55,18 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
       'Sales',
   };
 
+  bool _isInventoryDestination(AppDestination destination) =>
+      destination == AppDestination.products ||
+      destination == AppDestination.inventory ||
+      destination == AppDestination.stockOverview ||
+      destination == AppDestination.categories ||
+      destination == AppDestination.stockLevels ||
+      destination == AppDestination.stockAdjustments;
+
   bool _isGroupActive(String group) {
     switch (group) {
       case 'Inventory':
-        return widget.current == AppDestination.inventory ||
-            widget.current == AppDestination.products ||
-            widget.current == AppDestination.stockOverview ||
-            widget.current == AppDestination.categories ||
-            widget.current == AppDestination.stockLevels ||
-            widget.current == AppDestination.stockAdjustments;
+        return _isInventoryDestination(widget.current);
       case 'Purchases':
         return widget.current == AppDestination.purchases ||
             widget.current == AppDestination.purchaseHistory;
@@ -72,21 +79,36 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   }
 
   void _toggleGroup(String group) {
-    final bool isActive = _isGroupActive(group);
     setState(() {
       if (_expandedGroups.contains(group)) {
-        if (!isActive) {
-          _expandedGroups.remove(group);
-        }
+        if (!_isGroupActive(group)) _expandedGroups.remove(group);
       } else {
-        _expandedGroups.clear();
-        _expandedGroups.add(group);
+        _expandedGroups
+          ..clear()
+          ..add(group);
       }
     });
   }
 
+  void _selectDestination(AppDestination destination) {
+    widget.onSelect?.call(destination);
+  }
+
+  bool _canSee(AppDestination destination) {
+    final UserRole? role = ref.read(currentUserRoleProvider);
+    return switch (destination) {
+      AppDestination.categories => ref.read(canManageProductsProvider),
+      AppDestination.stockAdjustments => isStockAdjusterRole(role),
+      AppDestination.userManagement =>
+        role == UserRole.owner ||
+            role == UserRole.admin ||
+            role == UserRole.super_admin,
+      _ => true,
+    };
+  }
+
   List<_SubmenuItem> _inventoryChildren() {
-    final List<_SubmenuItem> all = <_SubmenuItem>[
+    final items = <_SubmenuItem>[
       _SubmenuItem(
         label: 'Products',
         icon: Icons.widgets_outlined,
@@ -118,59 +140,19 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
         onTap: () => _selectDestination(AppDestination.stockAdjustments),
       ),
     ];
-    const Map<String, AppDestination> byLabel = <String, AppDestination>{
+
+    const byLabel = <String, AppDestination>{
       'Categories': AppDestination.categories,
       'Stock Levels': AppDestination.stockLevels,
       'Stock Adjustments': AppDestination.stockAdjustments,
     };
-    return all
-        .where(
-          (_SubmenuItem item) =>
-              byLabel[item.label] == null || _canSee(byLabel[item.label]!),
-        )
+
+    return items
+        .where((item) =>
+            byLabel[item.label] == null || _canSee(byLabel[item.label]!))
         .toList(growable: false);
   }
 
-  Widget buildUserManagementItem() {
-    // Visible to managers AND to signed-in users without a role yet:
-    // the latter reach the "Invitations for me" acceptance section.
-    // (Write actions on the page itself stay manager-gated, and the
-    // rules enforce everything server-side regardless.)
-    return _buildSingleItem(
-      label: 'User Management',
-      icon: Icons.person_outline_rounded,
-      selected: widget.current == AppDestination.userManagement,
-      onTap: () => _selectDestination(AppDestination.userManagement),
-    );
-  }
-
-  void _selectDestination(AppDestination destination) {
-    widget.onSelect?.call(destination);
-  }
-
-  /// Role-based visibility (UX only — providers, repositories and
-  /// Firestore rules enforce the same checks server-side):
-  /// categories need product managers; stock adjustments need stock
-  /// adjusters; user management needs owners/admins; stock levels are
-  /// readable by every business member.
-  bool _canSee(AppDestination destination) {
-    final UserRole? role = ref.read(currentUserRoleProvider);
-    return switch (destination) {
-      AppDestination.categories => ref.read(canManageProductsProvider),
-      AppDestination.stockAdjustments => isStockAdjusterRole(role),
-      AppDestination.userManagement =>
-        role == UserRole.owner ||
-            role == UserRole.admin ||
-            role == UserRole.super_admin,
-      _ => true,
-    };
-  }
-
-  /// Signs the current user out via the existing [AuthRepository].
-  ///
-  /// `MyApp` listens to the auth state and returns to the public Shop at
-  /// `/`, so no navigation happens here beyond the optional [AppSidebar.onLogout]
-  /// notification.
   Future<void> _signOut() async {
     try {
       await ref.read(authRepositoryProvider).signOut();
@@ -199,48 +181,50 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-
     return Container(
       width: widget.collapsed
           ? AppBreakpoints.sidebarRailWidthCollapsed
           : AppBreakpoints.sidebarWidth,
-      decoration: BoxDecoration(
-        color: const Color(0xFFF0EFFB),
-        border: Border(
-          right: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.5),
-          ),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [_green, _deepGreen],
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x26001F12),
+            blurRadius: 12,
+            offset: Offset(3, 0),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildBrand(),
-
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.sm,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.xs,
+                AppSpacing.md,
+                AppSpacing.sm,
               ),
               children: [
                 _buildSingleItem(
                   label: 'Dashboard',
-                  icon: Icons.dashboard_outlined,
+                  icon: Icons.dashboard_rounded,
                   selected: widget.current == AppDestination.dashboard,
                   onTap: () => _selectDestination(AppDestination.dashboard),
                 ),
-
                 const SizedBox(height: AppSpacing.xs),
-
                 _buildGroup(
                   label: 'Inventory',
                   icon: Icons.inventory_2_outlined,
                   defaultDestination: AppDestination.stockOverview,
                   children: _inventoryChildren(),
                 ),
-
                 _buildGroup(
                   label: 'Purchases',
                   icon: Icons.shopping_cart_outlined,
@@ -250,15 +234,17 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                       label: 'Add Purchase',
                       icon: Icons.add_shopping_cart_outlined,
                       selected: widget.current == AppDestination.purchases,
-                      onTap: () => _selectDestination(AppDestination.purchases),
+                      onTap: () =>
+                          _selectDestination(AppDestination.purchases),
                     ),
                     _SubmenuItem(
                       label: 'Purchase History',
                       icon: Icons.history_rounded,
                       selected:
                           widget.current == AppDestination.purchaseHistory,
-                      onTap: () =>
-                          _selectDestination(AppDestination.purchaseHistory),
+                      onTap: () => _selectDestination(
+                        AppDestination.purchaseHistory,
+                      ),
                     ),
                     _SubmenuItem(
                       label: 'Suppliers',
@@ -272,7 +258,6 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     ),
                   ],
                 ),
-
                 _buildGroup(
                   label: 'Sales',
                   icon: Icons.trending_up_rounded,
@@ -281,7 +266,8 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     _SubmenuItem(
                       label: 'New Sale',
                       icon: Icons.point_of_sale_outlined,
-                      onTap: () => _selectDestination(AppDestination.products),
+                      onTap: () =>
+                          _selectDestination(AppDestination.products),
                     ),
                     _SubmenuItem(
                       label: 'Sales History',
@@ -293,7 +279,8 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                       label: 'Customers',
                       icon: Icons.people_outline_rounded,
                       selected: widget.current == AppDestination.customers,
-                      onTap: () => _selectDestination(AppDestination.customers),
+                      onTap: () =>
+                          _selectDestination(AppDestination.customers),
                     ),
                     _SubmenuItem(
                       label: 'Sales Returns',
@@ -302,56 +289,34 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     ),
                   ],
                 ),
-
                 _buildSingleItem(
                   label: 'Reports',
-                  icon: Icons.analytics_outlined,
+                  icon: Icons.bar_chart_rounded,
                   selected: widget.current == AppDestination.reports,
                   onTap: () => _selectDestination(AppDestination.reports),
                 ),
-
                 _buildSingleItem(
                   label: 'Documents',
                   icon: Icons.description_outlined,
                   onTap: () => _showPlaceholder('Documents'),
                 ),
-
-                buildUserManagementItem(),
-
+                _buildSingleItem(
+                  label: 'User Management',
+                  icon: Icons.people_alt_outlined,
+                  selected: widget.current == AppDestination.userManagement,
+                  onTap: () =>
+                      _selectDestination(AppDestination.userManagement),
+                ),
                 _buildSingleItem(
                   label: 'Store Management',
-                  icon: Icons.store_outlined,
+                  icon: Icons.storefront_outlined,
                   onTap: () => _showPlaceholder('Store Management'),
                 ),
               ],
             ),
           ),
-
-          const Divider(height: 1, color: Color(0xFFDCD9ED)),
-
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm,
-            ),
-            child: Column(
-              children: [
-                _buildSingleItem(
-                  label: 'Settings',
-                  icon: Icons.settings_outlined,
-                  selected: widget.current == AppDestination.settings,
-                  onTap: () => _selectDestination(AppDestination.settings),
-                ),
-                _buildSingleItem(
-                  label: 'Logout',
-                  icon: Icons.logout_rounded,
-                  foreground: const Color(0xFFB42318),
-                  onTap: _signOut,
-                ),
-              ],
-            ),
-          ),
-
+          _buildBottomActions(),
+          if (!widget.collapsed) _buildGrowthFooter(),
           if (widget.onToggleCollapsed != null) _buildCollapseControl(),
         ],
       ),
@@ -361,17 +326,34 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
   Widget _buildBrand() {
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        widget.collapsed ? AppSpacing.xs : AppSpacing.md,
-        AppSpacing.xl,
-        widget.collapsed ? AppSpacing.xs : AppSpacing.md,
-        AppSpacing.xl,
+        widget.collapsed ? AppSpacing.xs : AppSpacing.sm,
+        AppSpacing.sm,
+        widget.collapsed ? AppSpacing.xs : AppSpacing.sm,
+        AppSpacing.md,
       ),
-      child: widget.collapsed
-          ? const Center(child: MamboLogo(markSize: 36, showWordmark: false))
-          : const Align(
-              alignment: Alignment.centerLeft,
-              child: MamboLogo(markSize: 36),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 104),
+        padding: EdgeInsets.all(widget.collapsed ? 8 : 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x26000000),
+              blurRadius: 12,
+              offset: Offset(0, 4),
             ),
+          ],
+        ),
+        child: Center(
+          child: widget.collapsed
+              ? const MamboLogo(markSize: 38, showWordmark: false)
+              : const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: MamboLogo(markSize: 48),
+                ),
+        ),
+      ),
     );
   }
 
@@ -380,58 +362,59 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     required IconData icon,
     required VoidCallback onTap,
     bool selected = false,
-    Color? foreground,
     Widget? trailing,
     VoidCallback? onTrailingTap,
   }) {
-    final Color color =
-        foreground ?? (selected ? Colors.white : const Color(0xFF20202A));
+    final Color foreground =
+        selected ? Colors.white : Colors.white.withValues(alpha: 0.94);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      padding: const EdgeInsets.only(bottom: 5),
       child: Tooltip(
         message: widget.collapsed ? label : '',
         child: Material(
-          color: selected ? const Color(0xFF3735F5) : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
+          color: selected ? _activeGreen : Colors.transparent,
+          borderRadius: BorderRadius.circular(13),
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(13),
+            hoverColor: Colors.white.withValues(alpha: 0.09),
             child: SizedBox(
-              height: 46,
+              height: 48,
               child: Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: widget.collapsed ? 0 : AppSpacing.md,
+                  horizontal: widget.collapsed ? 0 : 14,
                 ),
                 child: Row(
                   mainAxisAlignment: widget.collapsed
                       ? MainAxisAlignment.center
                       : MainAxisAlignment.start,
                   children: [
-                    Icon(icon, size: 21, color: color),
+                    Icon(icon, size: 22, color: foreground),
                     if (!widget.collapsed) ...[
-                      const SizedBox(width: AppSpacing.md),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: Text(
                           label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: color,
+                            color: foreground,
                             fontSize: 14,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
                           ),
                         ),
                       ),
-                    ],
-                    if (!widget.collapsed && trailing != null) ...[
-                      const SizedBox(width: AppSpacing.md),
-                      GestureDetector(
-                        onTap: onTrailingTap,
-                        child: trailing,
-                      ),
+                      if (trailing != null)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onTrailingTap,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: trailing,
+                          ),
+                        ),
                     ],
                   ],
                 ),
@@ -449,82 +432,86 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     required List<_SubmenuItem> children,
     required AppDestination defaultDestination,
   }) {
-    final bool expanded = _expandedGroups.contains(label);
-    final bool isActive = _isGroupActive(label);
-    final Color color = isActive ? Colors.white : const Color(0xFF20202A);
+    final expanded = _expandedGroups.contains(label);
+    final active = _isGroupActive(label);
 
     return Column(
       children: [
         _buildSingleItem(
           label: label,
           icon: icon,
-          selected: isActive && !widget.collapsed,
+          selected: active && !widget.collapsed,
           onTap: () {
             _selectDestination(defaultDestination);
             setState(() {
-              _expandedGroups.clear();
-              _expandedGroups.add(label);
+              _expandedGroups
+                ..clear()
+                ..add(label);
             });
           },
           trailing: Icon(
-            expanded ? Icons.arrow_drop_down_rounded : Icons.chevron_right_rounded,
-            size: 21,
-            color: color,
+            expanded
+                ? Icons.keyboard_arrow_down_rounded
+                : Icons.chevron_right_rounded,
+            size: 22,
+            color: Colors.white.withValues(alpha: 0.9),
           ),
           onTrailingTap: () => _toggleGroup(label),
         ),
-        if (expanded) ...children.map(_buildSubmenuItem),
+        if (expanded && !widget.collapsed)
+          ...children.map(_buildSubmenuItem),
       ],
     );
   }
 
   Widget _buildSubmenuItem(_SubmenuItem item) {
-    final Color foreground = item.selected
-        ? const Color(0xFF3735F5)
-        : const Color(0xFF555565);
+    final foreground =
+        item.selected ? Colors.white : _softGreen.withValues(alpha: 0.95);
 
     return Padding(
-      padding: EdgeInsets.only(
-        left: widget.collapsed ? 0 : AppSpacing.lg,
-        bottom: AppSpacing.xs,
-      ),
+      padding: const EdgeInsets.only(left: 24, bottom: 4),
       child: Tooltip(
         message: widget.collapsed ? item.label : '',
         child: Material(
-          color: item.selected ? const Color(0xFFDEDEFF) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          color: item.selected
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
           child: InkWell(
             onTap: item.onTap,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(9),
+            hoverColor: Colors.white.withValues(alpha: 0.08),
             child: SizedBox(
-              height: 38,
+              height: 36,
               child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.collapsed ? 0 : AppSpacing.sm,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(
-                  mainAxisAlignment: widget.collapsed
-                      ? MainAxisAlignment.center
-                      : MainAxisAlignment.start,
                   children: [
                     Icon(item.icon, size: 17, color: foreground),
-                    if (!widget.collapsed) ...[
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: foreground,
-                            fontSize: 12.5,
-                            fontWeight: item.selected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 12.5,
+                          fontWeight: item.selected
+                              ? FontWeight.w700
+                              : FontWeight.w400,
                         ),
                       ),
-                    ],
+                    ),
+                    if (item.selected)
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: const BoxDecoration(
+                          color: _activeGreen,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -535,17 +522,124 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
     );
   }
 
+  Widget _buildBottomActions() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        6,
+        AppSpacing.md,
+        6,
+      ),
+      child: Column(
+        children: [
+          Container(
+            height: 1,
+            margin: const EdgeInsets.only(bottom: 10),
+            color: Colors.white.withValues(alpha: 0.28),
+          ),
+          _buildSingleItem(
+            label: 'Settings',
+            icon: Icons.settings_outlined,
+            selected: widget.current == AppDestination.settings,
+            onTap: () => _selectDestination(AppDestination.settings),
+          ),
+          _buildSingleItem(
+            label: 'Logout',
+            icon: Icons.logout_rounded,
+            onTap: _signOut,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGrowthFooter() {
+    return Container(
+      height: 132,
+      margin: const EdgeInsets.only(top: 2),
+      clipBehavior: Clip.antiAlias,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomLeft,
+          end: Alignment.topRight,
+          colors: [Color(0xFF006B31), Color(0xFF003C23)],
+        ),
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            left: -24,
+            right: -22,
+            bottom: -42,
+            child: Transform.rotate(
+              angle: -0.16,
+              child: Container(
+                height: 72,
+                decoration: BoxDecoration(
+                  color: _activeGreen.withValues(alpha: 0.36),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: -30,
+            right: -30,
+            bottom: -58,
+            child: Transform.rotate(
+              angle: -0.16,
+              child: Container(
+                height: 78,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF008A3B).withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+              ),
+            ),
+          ),
+          if (!widget.collapsed)
+            const Positioned(
+              left: 22,
+              top: 17,
+              child: Text(
+                'Grow Your\nBusiness!',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 23,
+                  height: 1.08,
+                  fontWeight: FontWeight.w600,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+          Positioned(
+            left: 25,
+            bottom: 19,
+            child: Container(
+              width: 94,
+              height: 3,
+              decoration: BoxDecoration(
+                color: _orange,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCollapseControl() {
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Tooltip(
         message: widget.collapsed ? 'Expand menu' : 'Minimise menu',
         child: Material(
-          color: const Color(0xFFE6E5F3),
-          borderRadius: BorderRadius.circular(9),
+          color: Colors.white.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
           child: InkWell(
             onTap: widget.onToggleCollapsed,
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(10),
             child: SizedBox(
               height: 42,
               child: Row(
@@ -553,13 +647,14 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                     ? MainAxisAlignment.center
                     : MainAxisAlignment.start,
                 children: [
-                  if (!widget.collapsed) const SizedBox(width: AppSpacing.md),
+                  if (!widget.collapsed)
+                    const SizedBox(width: AppSpacing.md),
                   Icon(
                     widget.collapsed
                         ? Icons.chevron_right_rounded
                         : Icons.chevron_left_rounded,
                     size: 21,
-                    color: const Color(0xFF555565),
+                    color: Colors.white,
                   ),
                   if (!widget.collapsed) ...[
                     const SizedBox(width: AppSpacing.md),
@@ -568,7 +663,7 @@ class _AppSidebarState extends ConsumerState<AppSidebar> {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
-                        color: Color(0xFF555565),
+                        color: Colors.white,
                       ),
                     ),
                   ],
