@@ -51,6 +51,7 @@ class ProductListNotifier extends AsyncNotifier<ProductListState> {
 
   String get _businessId => ref.read(requireBusinessIdProvider);
 
+  /// Updates the search query after a short debounce.
   void setQuery(String query) {
     if (query.trim() == _filter.query.trim()) return;
 
@@ -61,35 +62,45 @@ class ProductListNotifier extends AsyncNotifier<ProductListState> {
     });
   }
 
+  /// Filters products by category.
   void setCategory(String? categoryId) {
     unawaited(_load(_filter.withCategory(categoryId)));
   }
 
+  /// Filters products by status.
   void setStatus(ProductStatusFilter status) {
     unawaited(_load(_filter.withStatus(status)));
   }
 
+  /// Filters products by stock availability.
   void setStock(ProductStockFilter stock) {
     unawaited(_load(_filter.withStock(stock)));
   }
 
+  /// Changes product sorting.
   void setSort(ProductSortOrder sort) {
     unawaited(_load(_filter.withSort(sort)));
   }
 
+  /// Clears all applied filters.
   void clearFilters() {
     unawaited(_load(_filter.cleared()));
   }
 
+  /// Resets the product list to its default filter.
   void resetAll() {
     unawaited(_load(const ProductFilter()));
   }
 
+  /// Reloads the current product list.
   Future<void> refresh() async {
     _debounce?.cancel();
     await _load(_filter);
   }
 
+  /// Loads products using the supplied filter.
+  ///
+  /// Request tokens prevent older requests from overwriting newer results.
   Future<void> _load(ProductFilter filter) async {
     final int token = ++_requestToken;
 
@@ -113,6 +124,7 @@ class ProductListNotifier extends AsyncNotifier<ProductListState> {
     state = result;
   }
 
+  /// Fetches the first page, automatically skipping empty pages when possible.
   Future<ProductListState> _fetchFirstPage({
     required String businessId,
     required ProductFilter filter,
@@ -145,10 +157,16 @@ class ProductListNotifier extends AsyncNotifier<ProductListState> {
     );
   }
 
+  /// Loads the next page of products.
   Future<void> loadMore() async {
     final ProductListState? current = state.value;
 
-    if (current == null || !current.canLoadMore) return;
+    if (current == null || !current.canLoadMore || current.isLoadingMore) {
+      return;
+    }
+
+    final int token = _requestToken;
+    final String businessId = _businessId;
 
     state = AsyncValue<ProductListState>.data(
       current.copyWith(isLoadingMore: true),
@@ -156,10 +174,13 @@ class ProductListNotifier extends AsyncNotifier<ProductListState> {
 
     try {
       final ProductQueryResult page = await _repository.fetchProducts(
-        businessId: _businessId,
+        businessId: businessId,
         filter: current.filter,
         cursor: current.cursor,
       );
+
+      // Ignore results from an outdated request.
+      if (token != _requestToken) return;
 
       final ProductListState? latest = state.value;
 
@@ -177,6 +198,8 @@ class ProductListNotifier extends AsyncNotifier<ProductListState> {
         ),
       );
     } catch (error, stackTrace) {
+      if (token != _requestToken) return;
+
       logError(
         error,
         stackTrace,
@@ -212,9 +235,6 @@ final Provider<List<Product>> visibleProductsProvider = Provider<List<Product>>(
 );
 
 /// Whether the signed-in user may manage products.
-///
-/// Authentication is not yet implemented. This provider remains available
-/// for later use when authorization is introduced.
 final Provider<bool> canManageProductsProvider = Provider<bool>(
   (ref) => ref.watch(currentUserRoleProvider)?.canManageProducts ?? false,
 );

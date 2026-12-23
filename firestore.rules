@@ -1132,10 +1132,7 @@ service cloud.firestore {
       }
 
       allow read: if canViewProducts(businessId)
-        || (
-          resource.data.isActive == true
-          && resource.data.get('isPublic', false) == true
-        );
+        || resource.data.isActive == true;
 
       allow create: if canManageProducts(businessId)
         && isValidProduct()

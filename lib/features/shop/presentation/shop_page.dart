@@ -94,9 +94,7 @@ class _ShopPageState extends ConsumerState<ShopPage> {
             if (inStock)
               FilledButton(
                 onPressed: () {
-                  ref
-                      .read(cartProvider.notifier)
-                      .addItem(
+                  ref.read(cartProvider.notifier).addItem(
                         productId: product.id,
                         productName: product.name,
                         sku: product.sku,
@@ -105,8 +103,13 @@ class _ShopPageState extends ConsumerState<ShopPage> {
                         imageUrl: product.imageUrl,
                         stockQuantity: product.stockQuantity,
                       );
+
                   Navigator.of(dialogContext).pop();
-                  AppSnack.success(context, 'Added ${product.name} to cart');
+
+                  AppSnack.success(
+                    context,
+                    'Added ${product.name} to cart',
+                  );
                 },
                 child: const Text('Add to Cart'),
               ),
@@ -153,17 +156,14 @@ class _ShopPageState extends ConsumerState<ShopPage> {
         isBusinessUserRole(ref.watch(currentUserRoleProvider));
 
     // Business owners who have not created a business yet (e.g. they
-    // cancelled during registration) can start setup from here. This
-    // does not apply to customers or signed-out visitors.
+    // cancelled during registration) can start setup from here.
+    // This does not apply to customers or signed-out visitors.
     final bool showCreateBusiness =
-        widget.onOpenDashboard != null && ref.watch(needsBusinessSetupProvider);
+        widget.onOpenDashboard != null &&
+        ref.watch(needsBusinessSetupProvider);
 
-    // productAsyncProvider is now a plain FutureProvider<List<Product>>:
-    // a single-layer AsyncValue. Errors surface here as the provider's
-    // own AsyncError (handled by the error sliver below) instead of
-    // being silently swallowed into an empty list. categoryAsyncProvider
-    // still returns AsyncValue-wrapped data by design (it derives from
-    // the products future), so its inner unwrap stays.
+    // Both providers return a single-layer AsyncValue.
+    // Extract their data directly; no nested AsyncValue exists.
     final List<Product> products = productsAsync.when(
       data: (items) => items,
       loading: () => <Product>[],
@@ -171,14 +171,11 @@ class _ShopPageState extends ConsumerState<ShopPage> {
     );
 
     final List<Category> categories = categoriesAsync.when(
-      data: (innerAsync) => innerAsync.when(
-        data: (items) => items,
-        loading: () => <Category>[],
-        error: (_, __) => <Category>[],
-      ),
+      data: (items) => items,
       loading: () => <Category>[],
       error: (_, __) => <Category>[],
     );
+
     // Filter products by search query and selected category.
     final List<Product> filteredProducts = products.where((product) {
       final name = product.name.toLowerCase();
@@ -189,8 +186,6 @@ class _ShopPageState extends ConsumerState<ShopPage> {
           name.contains(_searchQuery) ||
           sku.contains(_searchQuery);
 
-      // Category filtering is applied only when the product model
-      // exposes a categoryId. Verify the field in product.dart.
       final matchesCategory =
           _selectedCategoryId == null ||
           product.categoryId == _selectedCategoryId;
@@ -206,8 +201,11 @@ class _ShopPageState extends ConsumerState<ShopPage> {
             tooltip: 'Shopping Cart',
             icon: const Icon(Icons.shopping_cart),
             onPressed: () {
-              Navigator.of(context)
-                  .push(MaterialPageRoute(builder: (_) => const CartPage()));
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const CartPage(),
+                ),
+              );
             },
           ),
 
@@ -215,19 +213,22 @@ class _ShopPageState extends ConsumerState<ShopPage> {
           if (showLogin) ...<Widget>[
             TextButton(
               onPressed: () {
-                Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const LoginPage()));
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const LoginPage(),
+                  ),
+                );
               },
               child: const Text('Sign In'),
             ),
             TextButton(
               onPressed: () async {
-                final String? createdBusinessId = await Navigator.of(context)
-                    .push<String>(
-                      MaterialPageRoute<String>(
-                        builder: (_) => const SignupPage(),
-                      ),
-                    );
+                final String? createdBusinessId =
+                    await Navigator.of(context).push<String>(
+                  MaterialPageRoute<String>(
+                    builder: (_) => const SignupPage(),
+                  ),
+                );
 
                 // A business owner who just finished registration +
                 // business creation lands on their dashboard.
@@ -243,12 +244,13 @@ class _ShopPageState extends ConsumerState<ShopPage> {
           if (showCreateBusiness)
             TextButton.icon(
               onPressed: () async {
-                final String? businessId = await Navigator.of(context)
-                    .push<String>(
-                      MaterialPageRoute<String>(
-                        builder: (_) => const CreateBusinessPage(),
-                      ),
-                    );
+                final String? businessId =
+                    await Navigator.of(context).push<String>(
+                  MaterialPageRoute<String>(
+                    builder: (_) => const CreateBusinessPage(),
+                  ),
+                );
+
                 if (businessId != null && context.mounted) {
                   widget.onOpenDashboard?.call();
                 }
@@ -273,6 +275,7 @@ class _ShopPageState extends ConsumerState<ShopPage> {
               icon: const Icon(Icons.account_circle),
               onSelected: (value) async {
                 if (value != 'logout') return;
+
                 await ref.read(authRepositoryProvider).signOut();
               },
               itemBuilder: (context) => [
@@ -360,16 +363,16 @@ class _ShopPageState extends ConsumerState<ShopPage> {
               ),
             ),
 
-          // Loading state. (productAsyncProvider is single-layer now:
-          // no inner AsyncValue to dig into.)
+          // Loading state.
           if (productsAsync.isLoading)
             const SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(
+                child: CircularProgressIndicator(),
+              ),
             )
-          // Error state. The message is the mapped, user-safe copy
-          // (permission vs connection vs missing-index stay
-          // distinguishable in the debug log, never verbatim here).
+
+          // Error state.
           else if (productsAsync.hasError)
             SliverFillRemaining(
               hasScrollBody: false,
@@ -405,18 +408,23 @@ class _ShopPageState extends ConsumerState<ShopPage> {
                 ),
               ),
             )
+
           // Empty state.
           else if (filteredProducts.isEmpty)
             const SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: Text('No products found.')),
+              child: Center(
+                child: Text('No products found.'),
+              ),
             )
+
           // Products grid.
           else
             SliverPadding(
               padding: const EdgeInsets.all(16),
               sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate:
+                    const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   crossAxisSpacing: 16,
                   mainAxisSpacing: 16,
@@ -463,18 +471,28 @@ class _ShopAccountLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppUser? account = user;
+
     final String name = account?.displayName.isNotEmpty == true
         ? account!.displayName
-        : (account?.email.isNotEmpty == true ? account!.email : 'Account');
+        : (account?.email.isNotEmpty == true
+            ? account!.email
+            : 'Account');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text(
+          name,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
         if (account != null && account.email.isNotEmpty)
           Text(
             account.email,
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+            style: const TextStyle(
+              fontSize: 12,
+              color: Colors.grey,
+            ),
           ),
       ],
     );
@@ -504,13 +522,21 @@ class _CategoryFilterChip extends StatelessWidget {
       disabledColor: scheme.surface,
       checkmarkColor: scheme.onPrimaryContainer,
       materialTapTargetSize: MaterialTapTargetSize.padded,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: 4,
+      ),
+      labelPadding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 2,
+      ),
       backgroundColor: scheme.surface,
       side: selected
           ? BorderSide(color: scheme.primary, width: 2)
           : BorderSide(color: scheme.outline, width: 1),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+      ),
     );
   }
 }

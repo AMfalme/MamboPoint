@@ -441,11 +441,10 @@ class ProductRepository implements ProductReader, ProductWriter {
 
   /// Public Shop catalogue across all businesses.
   ///
-  /// Collection-group query constrained server-side to
-  /// `isActive == true && isPublic == true` (the public read rule), with
-  /// an optional single-category equality filter. Results are ordered by
-  /// name in memory; the collection-group index on
-  /// `(isActive, isPublic, categoryId)` serves the filter.
+  /// Collection-group query constrained server-side to `isActive == true`
+  /// (the public read rule), with an optional single-category equality filter.
+  /// Results are ordered by name in memory; the collection-group index on
+  /// `(isActive, categoryId)` serves the filter.
   @override
   Future<List<Product>> fetchPublicProducts({
     String? categoryId,
@@ -455,8 +454,7 @@ class ProductRepository implements ProductReader, ProductWriter {
     try {
       Query<Map<String, dynamic>> query = _firestore
           .collectionGroup(FirestorePaths.productsCollection)
-          .where('isActive', isEqualTo: true)
-          .where('isPublic', isEqualTo: true);
+          .where('isActive', isEqualTo: true);
 
       if (categoryId != null && categoryId.isNotEmpty) {
         query = query.where('categoryId', isEqualTo: categoryId);
@@ -470,7 +468,7 @@ class ProductRepository implements ProductReader, ProductWriter {
       step = 'step2:parse-and-redact';
       final List<Product> products = snapshot.docs
           .map(Product.fromDocument)
-          .where((Product p) => p.isPubliclyVisible)
+          .where((Product p) => p.isActive)
           .map(redactForPublicShop)
           .toList(growable: false);
 

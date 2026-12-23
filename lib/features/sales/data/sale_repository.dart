@@ -104,18 +104,18 @@ class SaleRepository {
             ? docCurrency
             : resolvedCurrency;
 
-        final List<SaleItem> items = <SaleItem>[];
-        double total = 0;
-        int totalQuantity = 0;
-
+        // -----------------------------------------------------------------
+        // Phase 1: ALL READS first (Firestore requires every read in a
+        // transaction to precede every write). Read and validate all
+        // product docs before any stock/movement/sale writes occur.
+        // -----------------------------------------------------------------
+        step = 'step3:read-products';
+        final List<DocumentSnapshot<Map<String, dynamic>>> productSnapshots =
+            <DocumentSnapshot<Map<String, dynamic>>>[];
         for (final ({String productId, int quantity}) line in lines) {
-          // Per-line attribution: a permission-denied on line N names
-          // the exact product path instead of a generic step.
-          step = 'step3:line/${line.productId}';
           final DocumentReference<Map<String, dynamic>> productRef = _firestore
               .collection(FirestorePaths.products(businessId))
               .doc(line.productId);
-
           final DocumentSnapshot<Map<String, dynamic>> snapshot =
               await transaction.get(productRef);
           if (!snapshot.exists) {
@@ -126,8 +126,25 @@ class SaleRepository {
               code: 'product-not-found',
             );
           }
+          productSnapshots.add(snapshot);
+        }
 
-          final Product product = Product.fromDocument(snapshot);
+        // -----------------------------------------------------------------
+        // Phase 2: validate + compute from snapshots (no DB ops).
+        // -----------------------------------------------------------------
+        final List<SaleItem> items = <SaleItem>[];
+        double total = 0;
+        int totalQuantity = 0;
+        // (productRef -> resultingStock) pairs for the write phase.
+        final List<MapEntry<DocumentReference<Map<String, dynamic>>, int>>
+            stockDecreases = <MapEntry<DocumentReference<Map<String, dynamic>>, int>>[];
+        // (movementRef -> movementMap) pairs for the write phase.
+        final List<MapEntry<DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>>
+            movements = <MapEntry<DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>>[];
+
+        for (int i = 0; i < productSnapshots.length; i++) {
+          final ({String productId, int quantity}) line = lines[i];
+          final Product product = Product.fromDocument(productSnapshots[i]);
           _requireSellable(product, line.quantity);
 
           final int resultingStock = product.stockQuantity - line.quantity;
@@ -146,13 +163,10 @@ class SaleRepository {
           total += product.sellingPrice * line.quantity;
           totalQuantity += line.quantity;
 
-          // Decrease-only stock update (rules enforce this shape); the
-          // remaining product fields are untouched.
-          transaction.update(productRef, <String, dynamic>{
-            'stockQuantity': resultingStock,
-            'updatedAt': FieldValue.serverTimestamp(),
-            'updatedBy': soldBy,
-          });
+          final DocumentReference<Map<String, dynamic>> productRef = _firestore
+              .collection(FirestorePaths.products(businessId))
+              .doc(line.productId);
+          stockDecreases.add(MapEntry(productRef, resultingStock));
 
           final DocumentReference<Map<String, dynamic>> movementRef = _firestore
               .collection(FirestorePaths.inventoryMovements(businessId))
@@ -164,7 +178,7 @@ class SaleRepository {
           // and the rules require a real timestamp - the null was a
           // second, independent permission-denied cause (movement
           // create) even once the sale shape is deployed.
-          transaction.set(
+          movements.add(MapEntry(
             movementRef,
             InventoryMovement(
               id: movementRef.id,
@@ -176,7 +190,7 @@ class SaleRepository {
               reason: InventoryMovement.reasonSale,
               createdBy: soldBy,
             ).toMap()..['createdAt'] = FieldValue.serverTimestamp(),
-          );
+          ));
         }
 
         // Payment integrity: the form's amount due must equal the
@@ -192,7 +206,31 @@ class SaleRepository {
           );
         }
 
-        step = 'step4:write-sale';
+        // -----------------------------------------------------------------
+        // Phase 3: ALL WRITES. Decrease stock, write movements, then the
+        // sale document. No reads occur after this point.
+        // -----------------------------------------------------------------
+        step = 'step4:decrease-stock';
+        for (final MapEntry<
+                DocumentReference<Map<String, dynamic>>, int>
+            entry in stockDecreases) {
+          // Decrease-only stock update (rules enforce this shape); the
+          // remaining product fields are untouched.
+          transaction.update(entry.key, <String, dynamic>{
+            'stockQuantity': entry.value,
+            'updatedAt': FieldValue.serverTimestamp(),
+            'updatedBy': soldBy,
+          });
+        }
+
+        step = 'step5:write-movements';
+        for (final MapEntry<
+                DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>
+            entry in movements) {
+          transaction.set(entry.key, entry.value);
+        }
+
+        step = 'step6:write-sale';
         final Sale sale = Sale(
           id: saleId,
           businessId: businessId,

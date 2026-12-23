@@ -64,7 +64,7 @@ class PreviewProductReader implements ProductReader {
     await Future<void>.delayed(const Duration(milliseconds: 150));
     final List<Product> visible =
         _products
-            .where((Product p) => p.isPubliclyVisible)
+            .where((Product p) => p.isActive)
             .where(
               (Product p) =>
                   categoryId == null ||
